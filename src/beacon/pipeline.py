@@ -381,6 +381,16 @@ def run_pipeline(cfg: PipelineConfig, verbose: bool = True) -> PipelineResult:
     # ---- 4. screens (harmonise + normalise) --------------------------------
     res.per_screen, res.qc, weights = _run_screens(
         cfg, res.guide_residue, res.guides, res.warnings)
+    # Residue-level tables must only ever hold real residues. A CDS that includes its
+    # stop codon, or a GTF whose CDS length disagrees with the translated sequence, can
+    # otherwise push a position one past the end of the protein.
+    n_res = len(protein_seq)
+    over = res.per_screen["protein_pos"] > n_res
+    if over.any():
+        res.warnings.append(
+            f"dropped {int(over.sum())} residue scores at positions beyond the "
+            f"protein's {n_res} residues (stop codon or CDS/translation mismatch)")
+        res.per_screen = res.per_screen[~over].reset_index(drop=True)
     step("screens")
 
     # ---- 5. aggregation across screens (sub-aim 1.2) -----------------------

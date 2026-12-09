@@ -186,10 +186,20 @@ def locate_by_sequence(
 
 
 def nearest_protein_pos(tx: Transcript, pos: int) -> Optional[int]:
-    """Residue a (possibly non-coding) genomic position should be drawn at."""
+    """Residue a (possibly non-coding) genomic position should be drawn at.
+
+    The CDS includes the stop codon, so the last codon maps to a position one past the
+    protein's last residue. Anchors are clamped to a real residue: a stop-codon edit is
+    a ``stop_lost`` consequence, carried in the variant table, not a residue of its own.
+    """
+    n_residues = max(1, tx.protein_length)
+
+    def clamp(p: Optional[int]) -> Optional[int]:
+        return None if p is None else min(p, n_residues)
+
     direct = tx.genomic_to_protein(pos)
     if direct is not None:
-        return direct
+        return clamp(direct)
     best: Optional[Tuple[int, int]] = None
     for s, e in tx.cds_intervals:
         for boundary in (s, e):
@@ -198,7 +208,7 @@ def nearest_protein_pos(tx: Transcript, pos: int) -> Optional[int]:
                 best = (d, boundary)
     if best is None:
         return None
-    return tx.genomic_to_protein(best[1])
+    return clamp(tx.genomic_to_protein(best[1]))
 
 
 # --------------------------------------------------------------------------------------

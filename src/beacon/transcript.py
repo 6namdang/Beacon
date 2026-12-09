@@ -220,6 +220,8 @@ class Transcript:
         return None
 
     def genomic_to_protein(self, pos: int) -> Optional[int]:
+        """The 1-based residue number whose codon contains ``pos``, or None if ``pos``
+        is not in the CDS (UTR, intron, or off the transcript)."""
         cds = self.genomic_to_cds(pos)
         return None if cds is None else (cds - 1) // 3 + 1
 

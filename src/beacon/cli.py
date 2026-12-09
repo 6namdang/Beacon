@@ -53,7 +53,10 @@ def _add_input_args(p: argparse.ArgumentParser, require: Sequence[str] = ()) -> 
     p.add_argument("--structure-chain", help="chain to use (default: best match)")
     p.add_argument("--domains", help="domain table (name, start, end)")
     p.add_argument("--sites", help="functional site table (position, label)")
-    p.add_argument("--known-variants", help="known variant table (protein_change, significance)")
+    p.add_argument("--known-variants",
+                   help="known variant table (protein_change, significance); pass it to "
+                        "`annotate` as well, which is where the recapitulation flags "
+                        "are computed")
     p.add_argument("--uniprot", help="UniProt accession, or 'auto' to resolve from --gene")
     p.add_argument("--fetch-annotations", action="store_true",
                    help="allow network fetches from UniProt (off by default)")
@@ -413,13 +416,43 @@ def cmd_enrich(args: argparse.Namespace) -> int:
 
 
 def cmd_interpret(args: argparse.Namespace) -> int:
-    from .interpret import (build_evidence_bundle, llm_summarize, narrate_residue,
-                            portfolio_summary)
+    from .annotations import (AnnotationSet, load_domains, load_known_variants,
+                             load_sites, merge_annotation_sets)
+    from .interpret import (build_evidence_bundle, known_variant_overlap,
+                            llm_summarize, narrate_residue, portfolio_summary)
 
     hits = _read(_require(args.hits, "--hits"))
     variants = _read(args.variants) if args.variants else pd.DataFrame()
     feats = _read(args.residue_features) if args.residue_features else None
     per_screen = _read(args.per_screen) if args.per_screen else None
+
+    # the same annotation sources the pipeline uses, so standalone output matches it
+    sets = []
+    if args.domains:
+        sets.append(AnnotationSet(gene=args.gene, domains=load_domains(args.domains, "file")))
+    if args.sites:
+        sets.append(AnnotationSet(gene=args.gene, sites=load_sites(args.sites, "file")))
+    if args.known_variants:
+        sets.append(AnnotationSet(
+            gene=args.gene, known_variants=load_known_variants(args.known_variants, "file")))
+    ann = merge_annotation_sets(*sets) if sets else None
+
+    if args.known_variants and len(variants):
+        # The flags that mark an edit as recapitulating a catalogued variant are added
+        # by `beacon annotate`, which needs --known-variants itself. Without them the
+        # overlap is silently empty, so say so rather than reporting zero.
+        gating = [c for c in ("recapitulates_known", "has_pathogenic", "has_resistance")
+                  if c in variants.columns]
+        flagged = any(variants[c].fillna(False).astype(bool).any() for c in gating)
+        overlap = (known_variant_overlap(variants, hits=hits, annotations=ann)
+                   if flagged else pd.DataFrame())
+        if len(overlap):
+            _write(overlap, args.outdir, "known_overlap", args.quiet)
+        elif ann is not None and ann.known_variants:
+            print(f"[beacon] {len(ann.known_variants)} catalogued variants were loaded "
+                  "but no edit is flagged against them: the flags come from "
+                  "`beacon annotate`, so pass --known-variants there too",
+                  file=sys.stderr)
 
     summary = portfolio_summary(hits, variants, residue_features=feats, gene=args.gene)
     ranked = hits.sort_values("priority_score", ascending=False)
@@ -429,7 +462,7 @@ def cmd_interpret(args: argparse.Namespace) -> int:
     for pos in top["protein_pos"].tolist():
         bundle = build_evidence_bundle(int(pos), hits, variants=variants,
                                        residue_features=feats, per_screen=per_screen,
-                                       gene=args.gene)
+                                       annotations=ann, gene=args.gene)
         narratives.append((int(pos), narrate_residue(bundle)))
 
     os.makedirs(args.outdir, exist_ok=True)
@@ -508,10 +541,18 @@ def cmd_benchmark(args: argparse.Namespace) -> int:
 def cmd_editors(args: argparse.Namespace) -> int:
     from .editors import EDITORS
 
-    rows = [{"name": e.name, "kind": e.kind, "edit": f"{e.ref}>{e.alt}",
-             "window": f"{e.window[0]}-{e.window[1]}", "pam": e.pam,
-             "notes": e.notes} for e in EDITORS.values()]
-    print(pd.DataFrame(rows).to_string(index=False))
+    seen, rows = set(), []
+    for e in EDITORS.values():
+        if e.name in seen:        # EDITORS is keyed by name and by alias
+            continue
+        seen.add(e.name)
+        rows.append({"name": e.name, "kind": e.kind,
+                     "edit": f"{e.base_from}>{e.base_to}",
+                     "window": f"{e.window[0]}-{e.window[1]}",
+                     "peak": f"{e.peak[0]}-{e.peak[1]}", "pam": e.pam,
+                     "notes": e.notes})
+    df = pd.DataFrame(rows).sort_values(["kind", "name"])
+    print(df.to_string(index=False))
     return 0
 
 
@@ -626,6 +667,10 @@ def build_parser() -> argparse.ArgumentParser:
     i.add_argument("--variants")
     i.add_argument("--residue-features")
     i.add_argument("--per-screen")
+    i.add_argument("--domains", help="domain table, as passed to `beacon annotate`")
+    i.add_argument("--sites", help="functional site table")
+    i.add_argument("--known-variants",
+                   help="known variant table, so overlaps are reported here too")
     i.add_argument("--gene")
     i.add_argument("--narratives", type=int, default=12, dest="n_narratives")
     i.add_argument("--llm", action="store_true")
