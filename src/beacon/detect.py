@@ -16,7 +16,8 @@ import gzip
 import os
 from typing import Dict, List, Optional, Sequence, Tuple
 
-__all__ = ["classify_path", "detect_inputs", "DetectionResult", "genes_in_gtf"]
+__all__ = ["classify_path", "detect_inputs", "DetectionResult", "genes_in_gtf",
+           "is_output_dir"]
 
 # Roles a file can fill, in the order they are reported.
 ROLES = ("fasta", "gtf", "structure", "library", "screens",
@@ -34,7 +35,7 @@ _TABLE_SUFFIXES = {"csv", "tsv", "txt", "tab"}
 _IGNORE_SUFFIXES = {
     "fai", "gzi", "tbi", "csi", "bai", "crai", "idx", "dict",
     "md", "rst", "html", "htm", "log", "png", "jpg", "jpeg", "svg", "pdf",
-    "yaml", "yml", "toml", "ini", "cfg", "lock", "zip", "tar", "bak",
+    "yaml", "yml", "toml", "ini", "cfg", "lock", "zip", "tar", "bak", "json",
 }
 
 # Column signatures. The first match in this order wins; each entry is
@@ -157,13 +158,34 @@ def classify_path(path: str) -> Optional[str]:
     return _sniff_content(path)
 
 
+# Written by every run into its output directory. A folder holding one is BEACON's
+# own output, and its tables are results rather than inputs.
+_RUN_MARKER = "run.json"
+
+
+def is_output_dir(path: str) -> bool:
+    """True if ``path`` is a directory BEACON has written a run into."""
+    return os.path.isfile(os.path.join(path, _RUN_MARKER))
+
+
 def _expand(paths: Sequence[str]) -> List[str]:
-    """Files named directly, plus the files inside any directory named."""
+    """Files named directly, plus the files inside any directory named.
+
+    A previous run's output directory is skipped. Its tables are keyed by guide and
+    by residue, so ``edits.csv`` and ``guides.csv`` match the library signature and
+    a re-run pointed at an earlier run's folder would analyse its own results. The
+    directory is recognised by the ``run.json`` every run writes, so the check keeps
+    working as the set of output tables changes.
+    """
     out: List[str] = []
     for p in paths:
         if os.path.isdir(p):
             for root, dirs, names in os.walk(p):
-                dirs[:] = sorted(d for d in dirs if not d.startswith("."))
+                dirs[:] = sorted(d for d in dirs
+                                 if not d.startswith(".")
+                                 and not is_output_dir(os.path.join(root, d)))
+                if root != p and is_output_dir(root):
+                    continue
                 for n in sorted(names):
                     if not n.startswith("."):
                         out.append(os.path.join(root, n))

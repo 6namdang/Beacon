@@ -24,7 +24,7 @@ import json
 import os
 import sys
 from dataclasses import fields
-from typing import Dict, List, Optional, Sequence
+from typing import Tuple, Dict, List, Optional, Sequence
 
 import pandas as pd
 
@@ -218,6 +218,23 @@ def _require(path: Optional[str], what: str) -> str:
 # --------------------------------------------------------------------------------------
 
 
+def _shortest_distinct(paths: Sequence[str]) -> Tuple[str, List[str]]:
+    """Name each path by as little of it as tells them apart.
+
+    Two runs of the same gene give two files called ``structure.pdb``, and
+    "using structure.pdb and ignoring structure.pdb" says nothing.
+    """
+    parts = [os.path.abspath(p).split(os.sep) for p in paths]
+    depth = 1
+    while depth < max(len(x) for x in parts):
+        names = [os.sep.join(x[-depth:]) for x in parts]
+        if len(set(names)) == len(names):
+            break
+        depth += 1
+    names = [os.sep.join(x[-depth:]) for x in parts]
+    return names[0], names[1:]
+
+
 def _apply_detected_inputs(cfg, inputs: Sequence[str], quiet: bool = False) -> None:
     """Fill unset config fields from positional paths, by what each file is.
 
@@ -258,11 +275,19 @@ def _apply_detected_inputs(cfg, inputs: Sequence[str], quiet: bool = False) -> N
     if not quiet and skipped:
         print(f"[beacon] kept the flags you gave for: {', '.join(skipped)}", file=sys.stderr)
     for role, extra in found.conflicts.items():
-        print(f"[beacon] warning: more than one {role} given; using "
-              f"{found.roles[role]} and ignoring {', '.join(extra)}", file=sys.stderr)
+        # Only mention a clash for a role this command actually consumes; a spare
+        # truth table is not a problem for `run`, which never reads one.
+        if not hasattr(cfg, role):
+            continue
+        chosen, rest = _shortest_distinct([found.roles[role]] + list(extra))
+        print(f"[beacon] warning: more than one {role} given; using {chosen} "
+              f"and ignoring {', '.join(rest)}", file=sys.stderr)
     if found.unknown:
+        shown = [os.path.basename(u) for u in found.unknown[:6]]
+        more = len(found.unknown) - len(shown)
         print("[beacon] warning: could not tell what these are, so they were skipped: "
-              + ", ".join(found.unknown), file=sys.stderr)
+              + ", ".join(shown) + (f", and {more} more" if more > 0 else ""),
+              file=sys.stderr)
 
 
 def _infer_gene(cfg, quiet: bool = False) -> None:
