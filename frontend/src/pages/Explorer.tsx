@@ -5,6 +5,7 @@ import type { Residue, RunDetail } from '../api/types'
 import { useAsync } from '../hooks/useApi'
 import { fmtDuration, fmtNum, fmtPct, titleCase } from '../lib/format'
 import DataTable from '../components/DataTable'
+import QcPanel from '../components/QcPanel'
 import LandscapePlot from '../components/LandscapePlot'
 import ResidueDrawer from '../components/ResidueDrawer'
 import ScreenHeatmap from '../components/ScreenHeatmap'
@@ -306,6 +307,9 @@ export default function Explorer() {
             <div className="space-y-5">
               <Panel title="Screen QC"
                      subtitle="Control separation is the primary gate: can the screen tell loss-of-function guides from controls?">
+                <QcPanel runId={runId} />
+              </Panel>
+              <Panel title="All QC metrics" subtitle="Every column the QC stage computes.">
                 <DataTable runId={runId} name="qc" pageSize={15} />
               </Panel>
               <Panel title="Per-residue, per-screen values">
