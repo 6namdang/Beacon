@@ -528,6 +528,7 @@ def cmd_benchmark(args: argparse.Namespace) -> int:
         _read(_require(args.hits, "--hits")), _read(_require(args.truth, "--truth")),
         effect_threshold=args.effect_threshold, score_col=args.score_col,
         restrict_to_tested=not args.all_positions,
+        unlabelled=args.unlabelled,
     )
     print(format_benchmark(result))
     os.makedirs(args.outdir, exist_ok=True)
@@ -699,6 +700,11 @@ def build_parser() -> argparse.ArgumentParser:
     b.add_argument("--score-col", help="column to rank by (default: priority_score)")
     b.add_argument("--all-positions", action="store_true",
                    help="score every truth position, not only the ones the screens reach")
+    b.add_argument("--unlabelled", choices=("auto", "drop", "negative"), default="auto",
+                   help="what to do with a scored residue the truth table does not "
+                        "cover: drop it (default for a labelled truth table, since a "
+                        "partial truth set has no opinion on it) or count it negative "
+                        "(default only for a bare list of true-hit positions)")
     b.add_argument("-o", "--outdir", default="beacon_out")
     b.set_defaults(func=cmd_benchmark)
 

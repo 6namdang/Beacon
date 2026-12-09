@@ -186,6 +186,28 @@ substitutions, no structure, low pLDDT, heuristic-not-ΔΔG). `--llm` adds a Cla
 synthesis on top of that same grounded evidence; without it, every number is still
 there.
 
+## Benchmarked on real data
+
+`benchmarks/brca1_hanna2021/` runs BEACON end to end on the BRCA1 base-editor
+tiling screens of Hanna et al. 2021 (Cell) — 723 guides, four screen arms across two
+cell lines and two drugs — and scores it against two independent truth sets: ClinVar
+classifications, and the Findlay et al. 2018 saturation-genome-editing scores, a
+different lab using a different technology. One script downloads everything and
+builds the inputs; nothing is vendored.
+
+BEACON recovers residues carrying truncating or splice-disrupting edits at ROC AUC
+0.725, and separates ClinVar pathogenic from benign residues at 0.577. That second
+number is weak, and it is weak because the assay is: mean log2FC for BRCA1 missense
+guides is −0.17 against −0.01 for silent, which is what Hanna et al. also reported.
+The write-up in that directory is explicit about which comparisons the data can
+support and which it cannot.
+
+That exercise found six real defects in BEACON that the simulation could not — among
+them a `priority_score` that ranked by `|effect|` and so promoted *enriched*
+residues in a dropout screen, a spatial term given full weight on an AlphaFold model
+with median pLDDT 31, and a benchmark that counted residues outside a partial truth
+table as confirmed negatives. All are fixed, with regression tests.
+
 ## Benchmarking
 
 `beacon benchmark --hits hits.csv --truth truth.csv` scores calls against ground truth.
@@ -245,5 +267,7 @@ bad screen and that the benchmark beats chance but not shuffled labels.
 - The simulated demo structure is procedurally generated. Its burial, secondary
   structure and bond lengths are sound, but loop backbone angles are approximate and it
   should not be read as a structural model of anything.
-- Benchmarking so far is against the built-in simulation. Published BE screens are the
-  next step, and `beacon benchmark` is written to take them without modification.
+- Benchmarking on real data so far covers one gene and one editor: the BRCA1 BE3
+  tiling screens of Hanna et al. 2021 (`benchmarks/brca1_hanna2021/`). BRCA1 is a
+  hard case — large, largely disordered, weak missense phenotype — and the other
+  genes in that paper (MCL1, BCL2L1) would test the structural machinery better.

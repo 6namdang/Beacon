@@ -70,6 +70,10 @@ def _truth_labels(
                                             errors="coerce") <= effect_threshold)
     else:
         out["is_true_hit"] = True          # a bare list of true-hit positions
+    # A bare position list names the true hits and nothing else, so every position
+    # it omits really is a negative. A table that carries labels or effect sizes
+    # only speaks for the positions it covers: anything else is unknown, not benign.
+    out.attrs["exhaustive"] = label_col is None and effect_col is None
 
     if effect_col is not None:
         out["true_effect"] = pd.to_numeric(truth.loc[out.index, effect_col],
@@ -142,14 +146,27 @@ def benchmark_table(
     truth: pd.DataFrame,
     effect_threshold: float = -0.75,
     restrict_to_tested: bool = True,
+    unlabelled: str = "auto",
 ) -> pd.DataFrame:
     """Join called hits to truth, one row per position, ready for metric computation.
 
     ``restrict_to_tested`` keeps only positions the screens could actually reach. Scoring
     a base editor against residues it has no guide for measures the library's PAM and
     window coverage, not the analysis method, and silently dominates recall.
+
+    ``unlabelled`` decides what to do with a scored position the truth table says
+    nothing about. Real truth sets are usually partial -- saturation genome editing
+    covers the domains someone chose to saturate, a variant database covers what has
+    been submitted -- and treating every unmentioned residue as a confirmed negative
+    invents true negatives, which deflates precision and drags ROC AUC toward chance.
+    "drop" scores only labelled positions; "negative" keeps the old behaviour;
+    "auto" (the default) drops them unless the truth was a bare list of positions,
+    which by construction does name every true hit.
     """
+    if unlabelled not in ("auto", "drop", "negative"):
+        raise ValueError(f"unlabelled must be auto/drop/negative, got {unlabelled!r}")
     t = _truth_labels(truth, effect_threshold=effect_threshold)
+    exhaustive = bool(t.attrs.get("exhaustive", False))
     h = hits.copy()
     if "protein_pos" not in h.columns:
         raise ValueError("hits table has no protein_pos column")
@@ -157,6 +174,11 @@ def benchmark_table(
 
     how = "left" if restrict_to_tested else "outer"
     merged = h.merge(t, on="protein_pos", how=how)
+    drop_unlabelled = (unlabelled == "drop") or (unlabelled == "auto" and not exhaustive)
+    if drop_unlabelled:
+        keep = merged["is_true_hit"].notna()
+        merged.attrs["n_unlabelled_dropped"] = int((~keep).sum())
+        merged = merged[keep].reset_index(drop=True)
     merged["is_true_hit"] = merged["is_true_hit"].fillna(False).astype(bool)
     if "hit_tier" not in merged.columns:
         merged["hit_tier"] = np.where(merged.get("is_hit", False), "nominal", "not_hit")
@@ -208,6 +230,7 @@ def evaluate_hits(
     score_col: Optional[str] = None,
     restrict_to_tested: bool = True,
     bystander_window: int = 2,
+    unlabelled: str = "auto",
 ) -> Dict[str, object]:
     """Score called hits against ground truth.
 
@@ -217,7 +240,8 @@ def evaluate_hits(
     and ``consensus_only`` (metrics if the expanded tiers were ignored), so the value of
     the expansion is explicit rather than buried in a single number.
     """
-    merged = benchmark_table(hits, truth, effect_threshold, restrict_to_tested)
+    merged = benchmark_table(hits, truth, effect_threshold, restrict_to_tested,
+                             unlabelled=unlabelled)
     actual = merged["is_true_hit"].to_numpy()
     called = merged["is_called"].to_numpy()
 
@@ -228,9 +252,18 @@ def evaluate_hits(
                 break
     score = (merged[score_col].to_numpy(dtype=float) if score_col
              else np.full(len(merged), np.nan))
-    # ranking_metrics wants higher = more likely a true hit; these two run the other way
-    # (a depleted residue has a very negative z, and RRA's rho is a tail probability)
-    if score_col in ("z_meta", "rra_rho"):
+    # ranking_metrics wants higher = more likely a true hit. Several of the columns
+    # worth ranking by run the other way: a depleted residue has a very negative
+    # effect and z, RRA's rho and every p-value are small when the evidence is
+    # strong. Getting this list wrong does not look like a bug -- it silently
+    # returns 1 - AUC, which reads as "slightly worse than chance" rather than as
+    # an inverted ranking.
+    _LOWER_IS_BETTER = (
+        "z_meta", "z_stouffer", "rra_rho", "effect_meta", "effect_fixed",
+        "p_meta", "fdr_meta", "p_stouffer", "fdr_stouffer", "rra_p", "rra_fdr",
+        "spatial_p", "spatial_fdr", "rra_rank",
+    )
+    if score_col in _LOWER_IS_BETTER:
         score = -score
 
     out: Dict[str, object] = {
@@ -240,6 +273,7 @@ def evaluate_hits(
         "score_col": score_col,
         "effect_threshold": effect_threshold,
         "restricted_to_tested": bool(restrict_to_tested),
+        "n_unlabelled_dropped": int(merged.attrs.get("n_unlabelled_dropped", 0)),
         "overall": confusion(called, actual),
         "ranking": ranking_metrics(score, actual),
         "windowed": _windowed_confusion(merged, bystander_window),
@@ -274,7 +308,12 @@ def format_benchmark(result: Dict[str, object]) -> str:
     """A short human-readable rendering, for the CLI and the report."""
     o = result.get("overall", {})
     r = result.get("ranking", {})
-    lines = [
+    lines = []
+    if result.get("n_unlabelled_dropped"):
+        lines.append(
+            f"not scored            {result['n_unlabelled_dropped']} tested residues the "
+            f"truth table does not cover")
+    lines += [
         f"positions scored      {result.get('n_positions')} "
         f"({result.get('n_true_hits')} true hits, {result.get('n_called')} called)",
         f"precision / recall    {o.get('precision', float('nan')):.3f} / "

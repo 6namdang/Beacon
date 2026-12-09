@@ -549,6 +549,13 @@ def known_variant_overlap(
     if annotations is not None:
         details = []
         for p, a, b in zip(out["protein_pos"], out.get("aa_ref", ""), out.get("aa_alt", "")):
+            # A guide can carry a pathogenic flag from one edit while another of its
+            # edits is intronic and has no residue at all, so protein_pos is NaN here
+            # even though the row passed the flag filter. There is no catalogue entry
+            # to look up for a position that does not exist.
+            if p is None or pd.isna(p):
+                details.append("")
+                continue
             exact = annotations.exact_variants(int(p), str(a), str(b))
             pool = exact or annotations.variants_at(int(p))
             details.append("; ".join(

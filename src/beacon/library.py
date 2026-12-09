@@ -48,6 +48,10 @@ _COLUMN_SYNONYMS: Dict[str, Tuple[str, ...]] = {
 _CONTROL_CATEGORIES = frozenset({
     "non_targeting", "non-targeting", "nontargeting", "control", "safe_harbor",
     "safe-harbour", "safe_harbour", "silent_control", "negative_control",
+    # Positive controls in a tiling library are usually guides against a different,
+    # essential gene (splice donors in pan-lethal genes, say). They are declared
+    # controls with no target in the gene under study, not guides we failed to place.
+    "positive_control", "positive-control", "essential_control", "lethal_control",
 })
 
 

@@ -394,6 +394,38 @@ class HitCallConfig:
         return dict(self.__dict__)
 
 
+
+def _structure_confidence(
+    df: pd.DataFrame, residue_features: Optional[pd.DataFrame]
+) -> Optional[np.ndarray]:
+    """Per-residue weight in [0, 1] for anything derived from 3D coordinates.
+
+    Driven by pLDDT when the structure is a predicted model. AlphaFold's own bands
+    are the reference points: >= 90 very high, 70-90 confident, 50-70 low, < 50
+    "should not be interpreted", which is where a disordered region sits. Returns
+    None for an experimental structure with no pLDDT column, where coordinates are
+    taken at face value.
+    """
+    if residue_features is None or residue_features.empty:
+        return None
+    col = next((c for c in ("plddt", "pLDDT", "bfactor_mean", "confidence")
+                if c in residue_features.columns), None)
+    pos_col = next((c for c in ("protein_pos", "resnum", "position")
+                    if c in residue_features.columns), None)
+    if col is None or pos_col is None or "protein_pos" not in df.columns:
+        return None
+    lut = (residue_features.drop_duplicates(subset=[pos_col])
+           .set_index(pos_col)[col])
+    vals = pd.to_numeric(df["protein_pos"].map(lut), errors="coerce").to_numpy(dtype=float)
+    if not np.isfinite(vals).any():
+        return None
+    # pLDDT is 0-100; some tools store it 0-1
+    if np.nanmax(vals) <= 1.5:
+        vals = vals * 100.0
+    conf = (vals - 50.0) / 40.0
+    return np.clip(np.nan_to_num(conf, nan=0.0), 0.0, 1.0)
+
+
 def call_hits(
     consensus: pd.DataFrame,
     spatial: Optional[pd.DataFrame] = None,
@@ -492,16 +524,66 @@ def call_hits(
     df["is_hit"] = np.isin(df["hit_tier"], ["consensus", "structure_expanded", "domain_expanded"])
     df["is_consensus_hit"] = df["hit_tier"] == "consensus"
 
-    # a single interpretable priority score for ranking the table
-    comps = [-np.log10(np.clip(df["p_meta"].to_numpy(dtype=float), 1e-300, 1.0))]
+    # A single interpretable priority score for ranking the table.
+    #
+    # The weights encode one rule: direct evidence outranks corroboration. The
+    # one-sided significance of the effect and its size are the measurement
+    # (1.0 + 0.75); spatial clustering and cross-screen concordance corroborate it
+    # and break ties (0.25 each). They used to carry 1.5 between them against 1.0
+    # for the measurement, so a residue with no real effect could out-rank a
+    # clearly depleted one on support alone -- which is how the composite ended up
+    # ranking worse than its own effect term on a real screen.
+    #
+    # Every term here has to respect the direction being tested. p_meta is
+    # two-sided, so on its own it ranks a strongly ENRICHED residue exactly as
+    # highly as an equally strongly depleted one -- in a dropout screen that puts
+    # the library's upward drifters at the top of the loss-of-function list. When a
+    # direction is given we convert to the one-sided evidence in that direction:
+    # p/2 when the sign agrees, 1 - p/2 when it does not.
+    want = str(getattr(cfg, "direction", "both") or "both").strip().lower()
+    p_two = np.clip(df["p_meta"].to_numpy(dtype=float), 1e-300, 1.0)
+    if want in ("depleted", "down", "negative", "loss"):
+        agrees = eff < 0
+    elif want in ("enriched", "up", "positive", "gain"):
+        agrees = eff > 0
+    else:
+        agrees = None
+    if agrees is None:
+        p_dir = p_two
+    else:
+        agrees = np.nan_to_num(agrees, nan=False).astype(bool)
+        p_dir = np.where(agrees, p_two / 2.0, 1.0 - p_two / 2.0)
+    comps = [-np.log10(np.clip(p_dir, 1e-300, 1.0))]
     w = [1.0]
+    conf_note = None
     if "spatial_p" in df.columns:
-        comps.append(-np.log10(np.clip(np.nan_to_num(df["spatial_p"].to_numpy(dtype=float), nan=1.0), 1e-300, 1.0)))
-        w.append(0.5)
-    comps.append(np.abs(eff))
-    w.append(0.5)
+        spat = -np.log10(np.clip(np.nan_to_num(df["spatial_p"].to_numpy(dtype=float),
+                                               nan=1.0), 1e-300, 1.0))
+        # A 3D hotspot is only as trustworthy as the coordinates it was computed on.
+        # On a predicted model of a largely disordered protein (BRCA1's AlphaFold
+        # model has median pLDDT around 31) the neighbourhoods are arbitrary, and
+        # giving this term its full weight actively degrades the ranking. Scale it
+        # per residue by confidence: full weight at pLDDT >= 90, none below 50.
+        conf = _structure_confidence(df, residue_features)
+        if conf is not None:
+            spat = spat * conf
+            conf_note = float(np.nanmean(conf))
+        comps.append(spat)
+        w.append(0.25)
+    # Effect size must enter with its direction. Ranking a depletion screen by
+    # |effect| puts strongly ENRICHED residues at the top of a list of depleted
+    # hits, which is how a tiling screen's upward drifters end up looking like the
+    # strongest loss-of-function calls.
+    if want in ("depleted", "down", "negative", "loss"):
+        signed = -eff
+    elif want in ("enriched", "up", "positive", "gain"):
+        signed = eff
+    else:
+        signed = np.abs(eff)
+    comps.append(signed)
+    w.append(0.75)
     comps.append(df["frac_concordant"].to_numpy(dtype=float))
-    w.append(0.5)
+    w.append(0.25)
     score = np.zeros(len(df))
     for c, wi in zip(comps, w):
         c = np.nan_to_num(c, nan=0.0)
@@ -509,4 +591,6 @@ def call_hits(
         cn = (c - np.nanmin(c)) / rng_ if rng_ > 0 else np.zeros_like(c)
         score += wi * cn
     df["priority_score"] = np.round(score / sum(w), 4)
+    if conf_note is not None:
+        df.attrs["mean_structure_confidence"] = round(conf_note, 3)
     return df.sort_values(["is_hit", "priority_score"], ascending=[False, False]).reset_index(drop=True)

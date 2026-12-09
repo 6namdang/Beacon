@@ -12,6 +12,7 @@ function, positive = enriched**, regardless of how the input was recorded. Set
 from __future__ import annotations
 
 import os
+import re
 import warnings
 from dataclasses import dataclass, field
 from typing import Dict, Iterable, List, Optional, Sequence, Tuple
@@ -89,7 +90,10 @@ def load_manifest(path: str, base_dir: Optional[str] = None) -> List[ScreenSpec]
         p = str(r["path"]).strip()
         if not os.path.isabs(p):
             p = os.path.join(base, p)
-        reps = tuple(x.strip() for x in str(r.get("replicate_cols", "") or "").split(";") if x.strip())
+        # ';', '|' and ',' are all natural separators to reach for here; accept any,
+        # so a manifest does not silently lose its replicates to a punctuation choice
+        reps = tuple(x.strip() for x in re.split(r"[;|,]",
+                     str(r.get("replicate_cols", "") or "")) if x.strip())
         try:
             direction = int(float(r.get("direction", 1) or 1))
         except ValueError:
@@ -139,11 +143,19 @@ def load_readout(spec: ScreenSpec) -> pd.DataFrame:
         raise ValueError(f"{spec.path}: cannot find a guide identifier column")
 
     reps = [c for c in spec.replicate_cols if c in df.columns]
-    if not reps and spec.replicate_cols:
-        warnings.warn(
-            f"{spec.screen_id}: replicate columns {spec.replicate_cols} not found in "
-            f"{os.path.basename(spec.path)}", stacklevel=2
+    if spec.replicate_cols and not reps:
+        # Carrying on would quietly fall through to column sniffing and score the
+        # wrong numbers, or none at all; the manifest named these columns, so a
+        # typo in them has to stop the run.
+        raise ValueError(
+            f"{spec.screen_id}: none of the replicate columns {list(spec.replicate_cols)} "
+            f"are in {os.path.basename(spec.path)}; it has "
+            f"{[c for c in df.columns if c != gcol][:12]}"
         )
+    if spec.replicate_cols and len(reps) < len(spec.replicate_cols):
+        missing = [c for c in spec.replicate_cols if c not in df.columns]
+        warnings.warn(f"{spec.screen_id}: replicate columns {missing} not found in "
+                      f"{os.path.basename(spec.path)}; using {reps}", stacklevel=2)
     scol = spec.score_col if spec.score_col and spec.score_col in df.columns else None
     if scol is None and not reps:
         for cand in _SCORE_CANDIDATES:
@@ -331,7 +343,15 @@ def screen_qc(
         ann = guide_annotation.drop_duplicates(subset=["guide_id"]).set_index("guide_id")
         cons = normalised["guide_id"].map(ann.get("allele_consequence", pd.Series(dtype=str)))
         cat = normalised["guide_id"].map(ann.get("category", pd.Series(dtype=str)))
-        pos = cons.isin(POSITIVE_CONTROL_CONSEQUENCES).fillna(False).to_numpy()
+        # A guide is a positive control either because BEACON called it LoF in this
+        # gene, or because the library declared it one. The second case matters for
+        # real libraries, whose positive controls usually target a different
+        # essential gene and so have no consequence in the gene under study.
+        pos = (
+            cons.isin(POSITIVE_CONTROL_CONSEQUENCES).fillna(False).to_numpy()
+            | cat.isin(["positive_control", "positive-control",
+                        "essential_control", "lethal_control"]).fillna(False).to_numpy()
+        )
         neg = (
             cons.isin(NEGATIVE_CONTROL_CONSEQUENCES).fillna(False).to_numpy()
             | cat.isin(["non_targeting", "safe_harbor", "silent_control"]).fillna(False).to_numpy()

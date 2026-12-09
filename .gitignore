@@ -40,3 +40,4 @@ frontend/.vite/
 
 # The Vite entry point, which the broad *.html rule above would otherwise hide.
 !frontend/index.html
+beacon_out/
