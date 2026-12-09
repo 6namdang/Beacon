@@ -37,6 +37,9 @@ export default function QcPanel({ runId }: { runId: string }) {
           // below 0.5 means the controls separated backwards, so the bar pins at zero.
           const frac = has ? Math.max(0, Math.min(1, (auc - 0.5) / 0.5)) : 0
           const flags = String(r.qc_flags ?? '').split(';').filter(Boolean)
+          // qc_reason is the pipeline's single authoritative statement of why a
+          // screen was gated out; the flags are advisory notes alongside it.
+          const reason = String(r.qc_reason ?? '').trim()
           return (
             <li key={i}
                 className="grid grid-cols-[minmax(0,11rem)_minmax(0,1fr)_auto] items-start gap-3">
@@ -82,6 +85,11 @@ export default function QcPanel({ runId }: { runId: string }) {
                     {pass ? 'used' : 'excluded'}
                   </Badge>
                 </div>
+                {reason && (
+                  <p className="text-[10px] text-bad mt-0.5 text-right leading-snug">
+                    {reason}
+                  </p>
+                )}
                 {flags.length > 0 && (
                   <p className="text-[10px] text-muted mt-0.5 text-right leading-snug">
                     {flags.map((f) => FLAG_LABEL[f] ?? f.replace(/_/g, ' ')).join(' · ')}
