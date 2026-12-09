@@ -1,3 +1,5 @@
+<img src="assets/logo.png" alt="" width="120" align="left">
+
 # BEACON
 
 **B**ase **E**ditor **A**nalysis and **CON**sensus — integrative protein
@@ -9,6 +11,8 @@ the result normally means ad-hoc scripting to join three incompatible things —
 mRNA-level guide library, the protein-level mutations it actually produces, and an
 atomic-resolution structure — and then doing it again for every screen, editor and cell
 line. BEACON is that work, done once and tested.
+
+<br clear="left">
 
 It answers two questions directly:
 

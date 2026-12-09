@@ -8,6 +8,7 @@ report still works and the 3D panel explains itself.
 
 from __future__ import annotations
 
+import base64
 import datetime as _dt
 import html
 import json
@@ -18,6 +19,21 @@ import numpy as np
 import pandas as pd
 
 __all__ = ["build_report", "write_report"]
+
+
+def _logo_data_uri() -> str:
+    """The BEACON mark as a data URI, or "" if it is not installed.
+
+    Inlined rather than linked so the report stays one portable file. A missing
+    logo is not an error: the header simply renders without it.
+    """
+    try:
+        from importlib.resources import files
+
+        raw = (files("beacon") / "assets" / "logo.png").read_bytes()
+    except Exception:
+        return ""
+    return "data:image/png;base64," + base64.b64encode(raw).decode("ascii")
 
 # ---------------------------------------------------------------------------- palette
 C_BG = "#fbfaf9"
@@ -645,6 +661,7 @@ def build_report(
             + "</ul></div>"
         )
 
+    _logo = _logo_data_uri()
     return _TEMPLATE.format(
         title=_e(f"BEACON — {gene or transcript_id}"),
         gene=_e(gene or "—"),
@@ -662,6 +679,7 @@ def build_report(
         fig_import=fig_import,
         hits_tbl=hits_tbl,
         hits_caption=hits_caption,
+        logo=(f'<img class="logo" src="{_logo}" alt="">' if _logo else ""),
         variants_tbl=variants_tbl,
         qc_tbl=qc_tbl,
         enrich_tbl=enrich_tbl,
@@ -743,6 +761,10 @@ body {{
 }}
 .wrap {{ max-width: 1240px; margin: 0 auto; padding: 32px 24px 96px; }}
 header.top {{ border-bottom: 2px solid var(--ink); padding-bottom: 18px; margin-bottom: 26px; }}
+.brandrow {{ display: flex; align-items: center; gap: 18px; }}
+.brandtext {{ min-width: 0; }}
+.brandrow .logo {{ width: 64px; height: 64px; flex: none; image-rendering: pixelated; }}
+@media (max-width: 560px) {{ .brandrow .logo {{ width: 44px; height: 44px; }} }}
 h1 {{ font-size: 27px; margin: 0 0 6px; letter-spacing: -0.015em; font-weight: 650; }}
 h1 .brand {{ font-weight: 400; color: var(--muted); }}
 .meta {{ color: var(--muted); font-size: 13.5px; }}
@@ -936,10 +958,15 @@ _TEMPLATE = """<!DOCTYPE html>
 <div class="wrap">
 
 <header class="top">
-  <h1><span class="brand">BEACON ·</span> {gene}</h1>
-  <div class="meta">
-    transcript <code>{transcript}</code> · {plen} residues · structure <code>{structure_name}</code>
-    · generated {generated}
+  <div class="brandrow">
+    {logo}
+    <div class="brandtext">
+      <h1><span class="brand">BEACON ·</span> {gene}</h1>
+      <div class="meta">
+        transcript <code>{transcript}</code> · {plen} residues · structure <code>{structure_name}</code>
+        · generated {generated}
+      </div>
+    </div>
   </div>
 </header>
 

@@ -8,6 +8,7 @@ column between two modules), which unit tests on each module cannot see.
 from __future__ import annotations
 
 import json
+import re
 import os
 
 import numpy as np
@@ -408,3 +409,23 @@ def test_verdict_is_withheld_when_no_missense_edit_reaches_a_hit():
     html = build_report(gene="G", transcript_id="T", protein_length=30, hits=hits,
                         variants=pd.DataFrame(), summary=summary)
     assert "Of 8 missense edits at hit residues" in html
+
+
+def test_report_embeds_the_logo_without_an_external_request():
+    """The mark must travel inside the file, like every other asset in the report."""
+    from beacon.report import build_report, _logo_data_uri
+
+    uri = _logo_data_uri()
+    assert uri.startswith("data:image/png;base64,"), "logo is not installed as package data"
+
+    hits = pd.DataFrame({
+        "protein_pos": [10], "aa": ["L"], "hit_tier": ["consensus"], "is_hit": True,
+        "effect_meta": [-2.0], "z_meta": [-4.0], "fdr_meta": [0.001], "n_screens": [3],
+        "frac_concordant": [1.0], "i2": [0.1], "priority_score": [1.0],
+    })
+    html = build_report(gene="G", transcript_id="T", protein_length=30, hits=hits,
+                        variants=pd.DataFrame(), summary={})
+    assert '<img class="logo" src="data:image/png;base64,' in html
+    # the 3D viewer is the one documented exception; nothing else may be fetched
+    external = set(re.findall(r'(?:src|href)="(https?://[^"]+)', html))
+    assert external <= {"https://3Dmol.org/build/3Dmol-min.js"}, external
