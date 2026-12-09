@@ -137,6 +137,18 @@ tests in `tests/test_real_data_regressions.py`.
    covered `z_meta` and `rra_rho` but not the effect columns or p-values, and an
    inverted ranking reads as "slightly worse than chance" rather than as a bug.
 
+A seventh, found later by the side-chat session reviewing the demo and confirmed to
+be worse on real data: a residue whose every edit is **silent** still inherits the
+full effect, z and FDR of the guide that reaches it, because one guide edits every
+target base in its window. In the demo, guide g00058 makes W39R (destabilizing) and
+Y37= (synonymous); both scored identically and Y37 ranked second in the hit table,
+described as "synonymous: does not change the protein sequence". On BRCA1, **25 of
+118 called hits (21%)** are in that position. The hits table now carries
+`attribution` (`own` / `inherited`) and `driver_positions` naming the co-edited
+residue the signal belongs to, and the narrative leads with it instead of calling a
+top-ranked hit inconsequential. No statistic changed — only what BEACON claims
+about whose statistic it is.
+
 Two smaller gaps also surfaced: a declared positive control targeting a different
 gene was treated as a guide BEACON had failed to place (cross-gene positive controls
 are standard practice, and now count toward control separation), and

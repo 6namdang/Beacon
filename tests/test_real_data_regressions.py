@@ -171,3 +171,93 @@ class TestScoreColumnOrientation:
         assert res["ranking"]["roc_auc"] == pytest.approx(1.0), (
             f"{col} is perfectly separating; AUC near 0 means its sign is handled "
             f"the wrong way round")
+
+
+class TestBystanderAttribution:
+    """A residue whose every edit is silent must not be presented as the cause.
+
+    One guide edits every target base in its window, so two residues can share a
+    guide and inherit its entire effect, z and FDR. In the demo, guide g00058 makes
+    W39R (missense, destabilizing) and Y37= (synonymous); both residues scored
+    identically and Y37 came second in the hit table, described as "synonymous:
+    does not change the protein sequence" -- a flat contradiction on a top hit, and
+    an invitation to go and study the wrong residue.
+    """
+
+    @staticmethod
+    def _variants():
+        return pd.DataFrame({
+            "guide_id": ["g1", "g1", "g2"],
+            "protein_pos": [39, 37, 60],
+            "aa_ref": ["W", "Y", "A"], "aa_alt": ["R", "Y", "V"],
+            "consequence": ["missense_variant", "synonymous_variant", "missense_variant"],
+            "hgvs_p": ["p.Trp39Arg", "p.Tyr37=", "p.Ala60Val"],
+            "mechanism": ["destabilizing", "synonymous", "destabilizing"],
+        })
+
+    @staticmethod
+    def _hits():
+        return pd.DataFrame({
+            "protein_pos": [37, 39, 60],
+            "hit_tier": ["consensus"] * 3, "is_hit": [True] * 3,
+            "effect_meta": [-6.7, -6.7, -2.0], "z_meta": [-9.5, -9.5, -4.0],
+            "fdr_meta": [4e-20, 4e-20, 1e-4], "n_screens": [2, 2, 2],
+            "n_concordant": [2, 2, 2], "frac_concordant": [1.0, 1.0, 1.0],
+            "i2": [0.0] * 3, "n_guides_total": [1, 1, 1], "direction": ["depleted"] * 3,
+            "priority_score": [0.96, 1.0, 0.5],
+        })
+
+    def test_silent_residue_is_marked_inherited_with_its_driver(self):
+        from beacon.interpret import residue_attribution
+        a = residue_attribution(self._variants()).set_index("protein_pos")
+        assert a.loc[37, "attribution"] == "inherited"
+        assert a.loc[37, "driver_positions"] == "39"
+        assert a.loc[39, "attribution"] == "own"
+        assert a.loc[60, "attribution"] == "own"
+
+    def test_bundle_names_the_driver(self):
+        from beacon.interpret import build_evidence_bundle
+        b = build_evidence_bundle(37, hits=self._hits(), variants=self._variants())
+        attr = b["attribution"]
+        assert attr["has_own_coding_change"] is False
+        assert attr["driver_positions"] == [39]
+        assert any("Trp39Arg" in str(c) for c in b["caveats"]), b["caveats"]
+
+    def test_narrative_does_not_call_a_top_hit_inconsequential(self):
+        from beacon.interpret import build_evidence_bundle, narrate_residue
+        b = build_evidence_bundle(37, hits=self._hits(), variants=self._variants())
+        text = narrate_residue(b)
+        assert "does not change the protein sequence" not in text
+        assert "not at this residue" in text
+        assert "p.Trp39Arg" in text
+
+    def test_the_real_driver_is_narrated_normally(self):
+        from beacon.interpret import build_evidence_bundle, narrate_residue
+        b = build_evidence_bundle(39, hits=self._hits(), variants=self._variants())
+        assert b["attribution"]["has_own_coding_change"] is True
+        assert "not at this residue" not in narrate_residue(b)
+
+    def test_a_silent_residue_with_no_coedited_driver_still_says_so(self):
+        from beacon.interpret import build_evidence_bundle, narrate_residue
+        v = pd.DataFrame({
+            "guide_id": ["g9"], "protein_pos": [12], "aa_ref": ["L"], "aa_alt": ["L"],
+            "consequence": ["synonymous_variant"], "hgvs_p": ["p.Leu12="],
+            "mechanism": ["synonymous"],
+        })
+        h = pd.DataFrame({"protein_pos": [12], "hit_tier": ["consensus"], "is_hit": [True],
+                          "effect_meta": [-3.0], "z_meta": [-5.0], "fdr_meta": [1e-6],
+                          "n_screens": [2], "n_concordant": [2], "frac_concordant": [1.0],
+                          "i2": [0.0], "n_guides_total": [1], "direction": ["depleted"],
+                          "priority_score": [0.9]})
+        b = build_evidence_bundle(12, hits=h, variants=v)
+        assert b["attribution"]["driver_positions"] == []
+        assert "every edit here is silent" in narrate_residue(b)
+
+    def test_not_called_residues_are_left_alone(self):
+        """Attribution only rewrites the story for residues that were called."""
+        from beacon.interpret import build_evidence_bundle, narrate_residue
+        h = self._hits()
+        h.loc[h.protein_pos == 37, "hit_tier"] = "not_hit"
+        h.loc[h.protein_pos == 37, "is_hit"] = False
+        b = build_evidence_bundle(37, hits=h, variants=self._variants())
+        assert "not at this residue" not in narrate_residue(b)

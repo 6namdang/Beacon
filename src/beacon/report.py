@@ -517,15 +517,23 @@ def build_report(
     if "priority_score" in hits_called.columns:
         hits_called = hits_called.sort_values("priority_score", ascending=False)
     n_not_called = int(len(hits) - len(hits_called))
+    n_inherited = 0
+    if "attribution" in hits_called.columns:
+        n_inherited = int((hits_called["attribution"].astype(str) == "inherited").sum())
     hits_caption = (
         f"{len(hits_called)} called residues, highest priority first."
         + (f" {n_not_called} further tested residues were not called and are not listed;"
            " their numbers are in hits.csv." if n_not_called else "")
+        + (f" {n_inherited} carry no coding change of their own and inherit their "
+           "statistic from a residue co-edited by the same guide (attribution = "
+           "inherited); the driver is named in driver_positions."
+           if n_inherited else "")
     )
 
     hits_tbl = _html_table(
         hits_called,
-        ["protein_pos", "aa", "hit_tier", "domain", "effect_meta", "z_meta", "fdr_meta",
+        ["protein_pos", "aa", "hit_tier", "attribution", "driver_positions", "domain",
+         "effect_meta", "z_meta", "fdr_meta",
          "n_screens", "frac_concordant", "i2", "spatial_z", "spatial_fdr",
          "priority_score", "per_screen_effect"],
         "hitstable",

@@ -82,6 +82,14 @@ _MECHANISM_PROSE = {
     "non_coding": "does not change the coding sequence of this transcript",
 }
 
+# Consequences that leave this residue's own protein sequence untouched. A residue
+# whose every edit is one of these cannot itself be the cause of a phenotype: if it
+# scores, the signal belongs to a residue co-edited by the same guide.
+SILENT_CONSEQUENCES = frozenset({
+    "synonymous_variant", "intron_variant", "5_prime_utr_variant",
+    "3_prime_utr_variant", "no_edit", "", "nan",
+})
+
 
 # --------------------------------------------------------------------------------------
 # evidence bundles
@@ -118,6 +126,51 @@ def _row_dict(row: Optional[pd.Series], keys: Iterable[str]) -> Dict[str, object
             if v is not None and v != "":
                 out[k] = v
     return out
+
+
+def residue_attribution(variants: pd.DataFrame) -> pd.DataFrame:
+    """Per residue: does it carry a coding change of its own, or inherit one?
+
+    One guide edits every target base in its window, so two residues can share a
+    guide and therefore share its entire effect size, p-value and FDR. A residue
+    whose own edits are all silent is still scored, still ranked, and - before this
+    - still described by its own (synonymous) mechanism, which reads as a flat
+    contradiction on a top-ranked hit.
+
+    Returns ``protein_pos``, ``has_own_coding_change``, ``driver_positions`` (the
+    co-edited residues that do change the protein) and ``attribution``, which is
+    ``own`` or ``inherited``. Residues are only ever flagged ``inherited`` when the
+    evidence says so; nothing here changes a statistic.
+    """
+    cols = ["protein_pos", "has_own_coding_change", "driver_positions", "attribution"]
+    if variants is None or variants.empty:
+        return pd.DataFrame(columns=cols)
+    pos_col = "protein_pos" if "protein_pos" in variants.columns else "anchor_protein_pos"
+    if pos_col not in variants.columns or "consequence" not in variants.columns:
+        return pd.DataFrame(columns=cols)
+
+    v = variants[variants[pos_col].notna()].copy()
+    if v.empty:
+        return pd.DataFrame(columns=cols)
+    v["_pos"] = v[pos_col].astype(int)
+    v["_coding"] = ~v["consequence"].astype(str).isin(SILENT_CONSEQUENCES)
+
+    own = v.groupby("_pos")["_coding"].any()
+    rows = []
+    has_guide = "guide_id" in v.columns
+    coding = v[v["_coding"]]
+    for pos, flag in own.items():
+        drivers: List[int] = []
+        if not flag and has_guide:
+            guides = set(v.loc[v["_pos"] == pos, "guide_id"])
+            drivers = sorted({int(x) for x in
+                              coding.loc[coding["guide_id"].isin(guides)
+                                         & (coding["_pos"] != pos), "_pos"]})
+        rows.append({"protein_pos": int(pos),
+                     "has_own_coding_change": bool(flag),
+                     "driver_positions": ";".join(str(d) for d in drivers),
+                     "attribution": "own" if flag else "inherited"})
+    return pd.DataFrame(rows, columns=cols)
 
 
 def build_evidence_bundle(
@@ -197,6 +250,36 @@ def build_evidence_bundle(
     bundle["primary_mechanism"] = (
         max(set(mechanisms), key=mechanisms.count) if mechanisms else None
     )
+
+    # Attribution. A base editor edits every target base in its window, so one guide
+    # can change two residues at once and both inherit the guide's whole effect. If
+    # every edit at THIS residue is silent, the residue cannot be the cause of the
+    # phenotype, however strong its statistics look - the cause is a residue the same
+    # guide also edited. Saying "synonymous: does not change the protein sequence"
+    # about a top-ranked hit is worse than saying nothing, so find the real driver.
+    own_coding = [e for e in edits_out
+                  if str(e.get("consequence", "")) not in SILENT_CONSEQUENCES]
+    drivers: List[Dict[str, object]] = []
+    if not own_coding and variants is not None and not variants.empty:
+        pos_col = "protein_pos" if "protein_pos" in variants.columns else "anchor_protein_pos"
+        guides = {e.get("guide_id") for e in edits_out if e.get("guide_id")}
+        if guides and "guide_id" in variants.columns:
+            co = variants[variants["guide_id"].isin(guides)]
+            co = co[(co[pos_col] != protein_pos) & co[pos_col].notna()]
+            co = co[~co["consequence"].astype(str).isin(SILENT_CONSEQUENCES)]
+            for _, c in co.iterrows():
+                drivers.append({
+                    "guide_id": _clean(c.get("guide_id")),
+                    "protein_pos": int(c[pos_col]),
+                    "hgvs_p": _clean(c.get("hgvs_p")),
+                    "consequence": _clean(c.get("consequence")),
+                    "mechanism": _clean(c.get("mechanism")),
+                })
+    bundle["attribution"] = {
+        "has_own_coding_change": bool(own_coding),
+        "driver_edits": drivers,
+        "driver_positions": sorted({int(d["protein_pos"]) for d in drivers}),
+    }
     bundle["editors"] = sorted({str(e["editor"]) for e in edits_out if e.get("editor")})
 
     if per_screen is not None and not per_screen.empty:
@@ -223,6 +306,23 @@ def build_evidence_bundle(
     # caveats: everything that should temper the interpretation
     caveats: List[str] = []
     ev = bundle["screen_evidence"]
+    attr = bundle["attribution"]
+    if not attr["has_own_coding_change"] and edits_out:
+        if attr["driver_positions"]:
+            named = ", ".join(
+                str(d.get("hgvs_p") or f"position {d['protein_pos']}")
+                for d in attr["driver_edits"][:3]
+            )
+            caveats.append(
+                "every edit at this residue is silent; the signal is inherited from "
+                f"{named}, co-edited by the same guide, which is where the effect "
+                "most likely belongs"
+            )
+        else:
+            caveats.append(
+                "every edit at this residue is silent, so the residue itself cannot "
+                "explain the phenotype"
+            )
     if ev.get("n_screens", 0) == 1:
         caveats.append("measured in a single screen; no cross-screen replication")
     if ev.get("frac_concordant") is not None and float(ev["frac_concordant"]) < 1.0 and ev.get("n_screens", 0) > 1:
@@ -308,6 +408,27 @@ def narrate_residue(bundle: Dict[str, object], width: int = 0) -> str:
         f"{_fmt(ev.get('n_concordant'))}/{_fmt(ev.get('n_screens'))} concordant in direction "
         f"({ev.get('direction', 'n/a')})."
     )
+    attr: Dict[str, object] = bundle.get("attribution", {})  # type: ignore[assignment]
+    inherited = (not attr.get("has_own_coding_change", True)) and bool(bundle.get("edits"))
+    if inherited and tier != "not_hit":
+        # Lead with this. The statistics below are real but they are not this
+        # residue's: reading them without the attribution is how a silent residue
+        # becomes someone's next experiment.
+        drivers = attr.get("driver_edits") or []
+        if drivers:
+            named = ", ".join(str(d.get("hgvs_p") or f"position {d['protein_pos']}")
+                              for d in drivers[:3])
+            stat = (
+                f"**{tier_label}, but not at this residue.** Every edit here is silent, "
+                f"so {aa}{pos} itself cannot cause a phenotype. The guide that reaches it "
+                f"also makes {named}, and the statistics below belong to that change. "
+            ) + stat[len(f"**{tier_label}.** "):]
+        else:
+            stat = (
+                f"**{tier_label}, but every edit here is silent.** {aa}{pos} cannot itself "
+                f"cause a phenotype, and no co-edited coding change was found to explain "
+                f"the signal. "
+            ) + stat[len(f"**{tier_label}.** "):]
     if tier == "structure_expanded":
         stat += (
             f" Recovered by its 3D neighbourhood (local z = {_fmt(ev.get('spatial_z'), '+.2f')}, "
@@ -355,7 +476,21 @@ def narrate_residue(bundle: Dict[str, object], width: int = 0) -> str:
         extra = ""
         if destabs:
             extra = f" (destabilisation prior {max(float(d) for d in destabs):.2f})"
-        lines += [f"**Mechanism** - `{mech}`: the edit {prose}{extra}.", ""]
+        if inherited and tier != "not_hit":
+            # The mechanism of a silent edit is a true statement about that edit and
+            # a misleading one about the hit. Attribute it where it belongs.
+            drv = ", ".join(str(d.get("hgvs_p") or f"position {d['protein_pos']}")
+                            for d in (attr.get("driver_edits") or [])[:3])
+            lines += [
+                f"**Mechanism** - this residue's own edit is `{mech}` and carries no "
+                f"phenotype; the mechanism to read is that of "
+                f"{drv or 'the co-edited residue'}"
+                + (f", classified `{attr['driver_edits'][0].get('mechanism')}`"
+                   if (attr.get("driver_edits") or [])
+                   and attr["driver_edits"][0].get("mechanism") else "")
+                + ".", ""]
+        else:
+            lines += [f"**Mechanism** - `{mech}`: the edit {prose}{extra}.", ""]
 
     # prior knowledge
     known = bundle.get("known_variants_here") or []

@@ -38,6 +38,7 @@ from .enrich import categorical_enrichment, feature_enrichment, model_importance
 from .features import add_variant_features, build_residue_features
 from .interpret import (
     build_evidence_bundle, build_llm_prompt, known_variant_overlap, llm_summarize,
+    residue_attribution,
     narrate_residue, portfolio_summary,
 )
 from .library import load_library, map_library
@@ -424,6 +425,17 @@ def run_pipeline(cfg: PipelineConfig, verbose: bool = True) -> PipelineResult:
         res.consensus, spatial=res.spatial if len(res.spatial) else None,
         domains=res.domain_burden if len(res.domain_burden) else None,
         residue_features=res.residue_features, config=cfg.hits)
+
+    # Mark residues whose every edit is silent: they share a guide's effect with a
+    # co-edited residue and inherit its whole statistic, so the hit table has to say
+    # which residue the signal actually belongs to.
+    attr = residue_attribution(res.edits)
+    if len(attr):
+        res.hits = res.hits.merge(attr, on="protein_pos", how="left")
+        res.hits["attribution"] = res.hits["attribution"].fillna("own")
+        res.hits["has_own_coding_change"] = (
+            res.hits["has_own_coding_change"].fillna(True).astype(bool))
+        res.hits["driver_positions"] = res.hits["driver_positions"].fillna("")
 
     enrich_table = res.hits.merge(res.residue_features, on="protein_pos", how="left",
                                   suffixes=("", "_feat"))
