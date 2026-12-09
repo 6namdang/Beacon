@@ -92,6 +92,9 @@ export default function QcPanel({ runId }: { runId: string }) {
                 )}
                 {flags.length > 0 && (
                   <p className="text-[10px] text-muted mt-0.5 text-right leading-snug">
+                    <span className="text-faint">
+                      {pass ? 'noted, not disqualifying: ' : 'also noted: '}
+                    </span>
                     {flags.map((f) => FLAG_LABEL[f] ?? f.replace(/_/g, ' ')).join(' · ')}
                   </p>
                 )}
@@ -109,6 +112,13 @@ export default function QcPanel({ runId }: { runId: string }) {
         of {AUC_GATE} is dropped from the consensus — it would contribute noise, not
         evidence. Replicate correlation is reported but gated loosely: in a tiling library
         it sits at 0.1–0.4 even in screens that worked, so it is a weak signal on its own.
+      </p>
+      <p className="text-[11.5px] text-muted mt-2 leading-relaxed">
+        Only the reason shown in red excludes a screen. The notes beside each verdict are
+        observations that colour it without deciding it, so a screen can carry one and
+        still be used — the gate reads the <em>mean</em> replicate correlation while the
+        note reads the <em>minimum</em>, which is why one weak replicate of three is
+        visible here without being fatal.
       </p>
     </div>
   )
