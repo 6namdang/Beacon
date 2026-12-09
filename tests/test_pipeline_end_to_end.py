@@ -367,3 +367,44 @@ def test_qc_control_auc_is_half_for_a_dead_screen():
     qc = screen_qc(df, guide_annotation=ann)
     assert 0.25 < qc["control_auc"] < 0.75
     assert "weak_control_separation" in qc["qc_flags"]
+
+
+def test_hits_table_lists_only_called_residues(run):
+    """The "Consensus hits" table must not pad itself with residues that were not called.
+
+    It previously rendered every tested residue, so rows reading hit_tier = not_hit
+    appeared under a heading saying "hits", with no filter option to remove them.
+    """
+    ds, res = run
+    html = open(res.paths["report"]).read()
+    table = html.split('id="hitstable"', 1)[1].split("</table>", 1)[0]
+    n_called = int((res.hits["hit_tier"].astype(str) != "not_hit").sum())
+    assert table.count("<tr") - 1 == n_called
+    assert "not_hit" not in table
+    # and the reader is told where the rest went
+    assert "called residues" in html
+    if len(res.hits) > n_called:
+        assert "hits.csv" in html
+
+
+def test_verdict_is_withheld_when_no_missense_edit_reaches_a_hit():
+    """Percentages of a zero denominator are not a finding."""
+    from beacon.report import build_report
+
+    hits = pd.DataFrame({
+        "protein_pos": [10, 20], "aa": ["L", "K"], "hit_tier": ["consensus"] * 2,
+        "is_hit": True, "effect_meta": [-2.0, -1.5], "z_meta": [-4.0, -3.0],
+        "fdr_meta": [0.001, 0.01], "n_screens": [3, 3], "frac_concordant": [1.0, 1.0],
+        "i2": [0.1, 0.1], "priority_score": [1.0, 0.8],
+    })
+    summary = {"missense_hit_edits": 0, "frac_destabilizing": 0.75,
+               "frac_functional_site": 0.25, "unfolding_vs_function": "destabilizing"}
+    html = build_report(gene="G", transcript_id="T", protein_length=30, hits=hits,
+                        variants=pd.DataFrame(), summary=summary)
+    assert "Of 0 missense edits" not in html
+    assert "No missense edit reached a called hit residue" in html
+
+    summary["missense_hit_edits"] = 8
+    html = build_report(gene="G", transcript_id="T", protein_length=30, hits=hits,
+                        variants=pd.DataFrame(), summary=summary)
+    assert "Of 8 missense edits at hit residues" in html

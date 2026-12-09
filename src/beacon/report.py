@@ -404,14 +404,22 @@ def build_report(
 
     # ---- verdict block: the question the abstract poses
     verdict_bits: List[str] = []
-    if summary.get("frac_destabilizing") is not None:
+    n_missense_hit = int(summary.get("missense_hit_edits", 0) or 0)
+    if summary.get("frac_destabilizing") is not None and n_missense_hit > 0:
         fd = float(summary["frac_destabilizing"])
         ff = float(summary.get("frac_functional_site", 0) or 0)
         verdict_bits.append(
-            f"Of {int(summary.get('missense_hit_edits', 0))} missense edits at hit residues, "
+            f"Of {n_missense_hit} missense edits at hit residues, "
             f"<strong>{fd:.0%}</strong> are classified as destabilising the fold and "
             f"<strong>{ff:.0%}</strong> as disrupting a functional site, ligand pocket or "
             f"interface &mdash; overall <strong>{_e(summary.get('unfolding_vs_function',''))}</strong>."
+        )
+    elif summary.get("frac_destabilizing") is not None:
+        # percentages of nothing are not a finding: say why there is no verdict
+        verdict_bits.append(
+            "No missense edit reached a called hit residue, so no fold-versus-function "
+            "verdict can be given. Any signal here is from truncating, splice-altering "
+            "or non-coding edits."
         )
     if summary.get("median_destab_hits") is not None:
         verdict_bits.append(
@@ -482,8 +490,25 @@ def build_report(
         )
 
     # ---- tables
+    # Show the residues that were actually called, best first. The full table still
+    # holds every tested residue, so the tier filter below can bring the rest back;
+    # listing them by default put 23 "not_hit" rows under a heading saying "hits".
+    hits_called = hits
+    if "hit_tier" in hits.columns:
+        called = hits["hit_tier"].astype(str) != "not_hit"
+        if called.any():
+            hits_called = hits[called]
+    if "priority_score" in hits_called.columns:
+        hits_called = hits_called.sort_values("priority_score", ascending=False)
+    n_not_called = int(len(hits) - len(hits_called))
+    hits_caption = (
+        f"{len(hits_called)} called residues, highest priority first."
+        + (f" {n_not_called} further tested residues were not called and are not listed;"
+           " their numbers are in hits.csv." if n_not_called else "")
+    )
+
     hits_tbl = _html_table(
-        hits,
+        hits_called,
         ["protein_pos", "aa", "hit_tier", "domain", "effect_meta", "z_meta", "fdr_meta",
          "n_screens", "frac_concordant", "i2", "spatial_z", "spatial_fdr",
          "priority_score", "per_screen_effect"],
@@ -636,6 +661,7 @@ def build_report(
         fig_enrich=fig_enrich,
         fig_import=fig_import,
         hits_tbl=hits_tbl,
+        hits_caption=hits_caption,
         variants_tbl=variants_tbl,
         qc_tbl=qc_tbl,
         enrich_tbl=enrich_tbl,
@@ -960,6 +986,7 @@ _TEMPLATE = """<!DOCTYPE html>
 
 <section id="hits">
   <h2>Consensus hits</h2>
+  <p class="note">{hits_caption}</p>
   <div class="toolbar">
     <input id="hitfilter" type="search" placeholder="filter residues, domains, screens…"
            aria-label="Filter hits">
