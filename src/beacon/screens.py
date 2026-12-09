@@ -296,18 +296,37 @@ def screen_qc(
     guide_annotation: Optional[pd.DataFrame] = None,
     spec: Optional[ScreenSpec] = None,
     min_replicate_r: float = 0.10,
+    min_control_auc: float = 0.60,
     weak_auc_band: Tuple[float, float] = (0.35, 0.65),
 ) -> Dict[str, object]:
-    """QC metrics for one normalised screen.
+    """QC metrics and the pass/fail verdict for one normalised screen.
 
     ``control_auc`` is the key BE-screen diagnostic: the AUC separating nonsense /
     splice-disrupting guides from silent and non-targeting guides, oriented so that
     **1.0 is a screen that worked** and 0.5 is one that did not separate them at all.
     A screen near 0.5 contributes noise to any consensus.
 
-    ``qc_pass`` here is advisory - it applies the two default thresholds. The pipeline
-    applies its own (``qc_min_control_auc`` / ``qc_min_replicate_r``) and decides what
-    to exclude, so a caller can keep a borderline screen with a lower weight instead.
+    This function is the only place a screen is judged. It returns:
+
+    ``qc_pass``
+        The verdict, against ``min_control_auc`` and ``min_replicate_r``.
+    ``qc_reason``
+        Why it failed, in words, empty when it passed. Callers render this; they do
+        not rebuild it. The pipeline used to recompute the same decision with a
+        different replicate statistic and a different AUC rule, then overwrite
+        ``qc_pass`` - so ``beacon screens`` and ``beacon run`` could disagree about
+        the same screen, and the table and the warning could disagree with each
+        other.
+    ``qc_flags``
+        Observations that colour the verdict without deciding it (``few_guides``,
+        ``few_positive_controls``, ``weak_control_separation``).
+
+    Pass the thresholds you intend to apply; the caller stays free to keep a
+    borderline screen at a lower weight rather than dropping it.
+
+    The gate reads mean replicate correlation while ``low_replicate_correlation``
+    flags on the minimum: the mean is what the default was calibrated against, and
+    one weak replicate out of three should be visible without being fatal.
     """
     out: Dict[str, object] = {
         "screen_id": spec.screen_id if spec else normalised.get("screen_id", pd.Series(["?"])).iloc[0],
@@ -392,7 +411,18 @@ def screen_qc(
         # control_auc computed from a handful of LoF guides is unstable, so say so
         qc_flags.append("few_positive_controls")
     out["qc_flags"] = ";".join(qc_flags)
-    out["qc_pass"] = not any(f in qc_flags for f in ("weak_control_separation", "low_replicate_correlation"))
+
+    # The verdict, and the single statement of why. Thresholds are explicit so the
+    # reason can quote them.
+    reasons = []
+    auc_v = out.get("control_auc")
+    if auc_v is not None and auc_v == auc_v and float(auc_v) < min_control_auc:
+        reasons.append(f"control_auc {float(auc_v):.2f} < {min_control_auc}")
+    rmean = out.get("replicate_r_mean")
+    if rmean is not None and rmean == rmean and float(rmean) < min_replicate_r:
+        reasons.append(f"replicate_r {float(rmean):.2f} < {min_replicate_r}")
+    out["qc_reason"] = "; ".join(reasons)
+    out["qc_pass"] = not reasons
     return out
 
 

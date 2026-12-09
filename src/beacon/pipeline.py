@@ -266,22 +266,16 @@ def _run_screens(
         norm, norm_info = normalise_screen(
             readout, method=method, direction=spec.direction, guide_annotation=ann,
         )
-        qc = screen_qc(norm, guide_annotation=ann, spec=spec)
+        # screen_qc owns the verdict; the pipeline supplies the thresholds and
+        # renders what it is told, so the table and this warning cannot drift apart.
+        qc = screen_qc(norm, guide_annotation=ann, spec=spec,
+                       min_control_auc=cfg.qc_min_control_auc,
+                       min_replicate_r=cfg.qc_min_replicate_r)
         qc.update({f"norm_{k}": v for k, v in norm_info.items()
                    if isinstance(v, (int, float, str, bool))})
-
-        auc = qc.get("control_auc")
-        rep_r = qc.get("replicate_r_mean")
-        reasons = []
-        if auc is not None and not pd.isna(auc) and float(auc) < cfg.qc_min_control_auc:
-            reasons.append(f"control_auc {float(auc):.2f} < {cfg.qc_min_control_auc}")
-        if rep_r is not None and not pd.isna(rep_r) and float(rep_r) < cfg.qc_min_replicate_r:
-            reasons.append(f"replicate_r {float(rep_r):.2f} < {cfg.qc_min_replicate_r}")
-        qc["qc_pass"] = not reasons
-        qc["qc_reason"] = "; ".join(reasons)
         qc_rows.append(qc)
 
-        if reasons and cfg.drop_failed_qc:
+        if not qc["qc_pass"] and cfg.drop_failed_qc:
             warn.append(f"screen {spec.screen_id} failed QC ({qc['qc_reason']}); excluded")
             weights[spec.screen_id] = 0.0
             continue

@@ -261,3 +261,91 @@ class TestBystanderAttribution:
         h.loc[h.protein_pos == 37, "is_hit"] = False
         b = build_evidence_bundle(37, hits=h, variants=self._variants())
         assert "not at this residue" not in narrate_residue(b)
+
+
+class TestSingleQCVerdict:
+    """One screen, one verdict, one reason.
+
+    screen_qc used to decide pass/fail against `replicate_r_min` and an AUC *band*,
+    and the pipeline then recomputed the same decision against `replicate_r_mean`
+    and an AUC *threshold* and overwrote qc_pass. So `beacon screens` and
+    `beacon run` could disagree about the same screen, and the QC table's reason
+    and the pipeline's warning were built by separate code that could drift.
+    """
+
+    @staticmethod
+    def _screen(auc_sep: float, n: int = 120, seed: int = 0):
+        """A normalised screen whose LoF controls separate by `auc_sep` sigma."""
+        rng = np.random.default_rng(seed)
+        pos = rng.normal(-auc_sep, 1.0, n // 4)
+        neg = rng.normal(0.0, 1.0, n - n // 4)
+        score = np.concatenate([pos, neg])
+        df = pd.DataFrame({
+            "guide_id": [f"g{i}" for i in range(n)],
+            "score_norm": score,
+            "rep::A": score + rng.normal(0, 0.3, n),
+            "rep::B": score + rng.normal(0, 0.3, n),
+        })
+        ann = pd.DataFrame({
+            "guide_id": df["guide_id"],
+            "allele_consequence": ["stop_gained"] * (n // 4) + ["synonymous_variant"] * (n - n // 4),
+            "category": ["targeting"] * (n // 4) + ["non_targeting"] * (n - n // 4),
+        })
+        return df, ann
+
+    def test_reason_is_empty_exactly_when_it_passes(self):
+        from beacon.screens import screen_qc
+        for sep in (0.0, 3.0):
+            df, ann = self._screen(sep)
+            qc = screen_qc(df, guide_annotation=ann)
+            assert bool(qc["qc_reason"]) != bool(qc["qc_pass"]), qc
+
+    def test_reason_quotes_the_threshold_it_applied(self):
+        from beacon.screens import screen_qc
+        df, ann = self._screen(0.0)
+        qc = screen_qc(df, guide_annotation=ann, min_control_auc=0.6)
+        assert not qc["qc_pass"]
+        assert "control_auc" in qc["qc_reason"] and "0.6" in qc["qc_reason"]
+
+    def test_caller_thresholds_are_honoured(self):
+        """The pipeline passes its own thresholds; screen_qc must apply those."""
+        from beacon.screens import screen_qc
+        df, ann = self._screen(0.6)
+        strict = screen_qc(df, guide_annotation=ann, min_control_auc=0.99)
+        lax = screen_qc(df, guide_annotation=ann, min_control_auc=0.50)
+        assert not strict["qc_pass"] and lax["qc_pass"]
+        assert "0.99" in strict["qc_reason"]
+
+    def test_flags_describe_but_do_not_decide(self):
+        """A weak replicate should be visible without being fatal on its own."""
+        from beacon.screens import screen_qc
+        df, ann = self._screen(3.0)
+        qc = screen_qc(df, guide_annotation=ann)
+        # strong separation: passes, whatever the descriptive flags say
+        assert qc["qc_pass"]
+        assert "control_auc" not in str(qc["qc_reason"])
+
+    def test_pipeline_warning_is_the_table_reason_verbatim(self):
+        """The warning must quote qc_reason, not rebuild it."""
+        import re
+        from beacon.simulate import simulate_dataset
+        from beacon.pipeline import PipelineConfig, run_pipeline
+        import tempfile, pathlib
+        with tempfile.TemporaryDirectory() as td:
+            ds = simulate_dataset(outdir=td, seed=7)
+            cfg = PipelineConfig(fasta=ds.paths["fasta"], gtf=ds.paths["gtf"],
+                                 gene="DEMOK1",
+                                 library=ds.paths["library"],
+                                 screens=ds.paths["manifest"],
+                                 structure=ds.paths["structure"],
+                                 outdir=str(pathlib.Path(td) / "out"),
+                                 n_permutations=50)
+            res = run_pipeline(cfg, verbose=False)
+            failed = res.qc[~res.qc["qc_pass"].astype(bool)]
+            assert len(failed), "the simulation plants one failing screen"
+            for _, row in failed.iterrows():
+                hits = [w for w in res.warnings if row["screen_id"] in w]
+                assert hits, f"no warning for {row['screen_id']}"
+                assert str(row["qc_reason"]) in hits[0], (
+                    f"warning {hits[0]!r} does not quote qc_reason "
+                    f"{row['qc_reason']!r} verbatim")
