@@ -1,0 +1,30 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+
+# environments
+.venv/
+venv/
+env/
+
+# BEACON outputs and caches
+out/
+results/
+*.html
+!docs/**/*.html
+.beacon_cache/
+*.fai
+
+# large / fetched reference data
+data/external/
+*.pdb.gz
+*.cif.gz
+
+# OS
+.DS_Store
