@@ -11,7 +11,7 @@ import ResidueDrawer from '../components/ResidueDrawer'
 import ScreenHeatmap from '../components/ScreenHeatmap'
 import StructureViewer from '../components/StructureViewer'
 import {
-  Button, ErrorNote, Panel, Progress, Spinner, Stat, StatusDot,
+  Button, ErrorNote, Info, Panel, Progress, Spinner, Stat, StatusDot,
 } from '../components/ui'
 
 type Tab = 'overview' | 'structure' | 'hits' | 'edits' | 'features' | 'screens' | 'method'
@@ -34,6 +34,8 @@ export default function Explorer() {
     params.get('residue') ? Number(params.get('residue')) : null,
   )
   const [metric, setMetric] = useState<'effect_meta' | 'z_meta' | 'priority_score'>('effect_meta')
+  const [ownOnly, setOwnOnly] = useState(false)
+  const [allTested, setAllTested] = useState(false)
   const [live, setLive] = useState<{ status: string; stage: string; progress: number } | null>(null)
 
   const run = useAsync<RunDetail>(() => api.getRun(runId), [runId])
@@ -159,11 +161,14 @@ export default function Explorer() {
 
           {tab === 'overview' && (
             <div className="space-y-5">
-              <div className="grid grid-cols-2 md:grid-cols-5 gap-3">
+              <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-3">
                 <Stat label="residues tested" value={landscape.data?.n_covered ?? '—'}
                       hint={`of ${s.protein_length ?? '—'} in the protein`} />
                 <Stat label="hits called" value={s.n_hits ?? 0} />
                 <Stat label="consensus" value={tiers.consensus ?? 0} />
+                <Stat label="inherited" value={landscape.data?.n_inherited ?? 0}
+                      tone={landscape.data?.n_inherited ? 'warn' : 'ink'}
+                      hint="effect caused by a co-edited residue" />
                 <Stat label="structure-expanded" value={tiers.structure_expanded ?? 0} />
                 <Stat label="screens used" value={s.n_screens ?? 0}
                       tone={Number(s.n_screens_failing_qc) > 0 ? 'warn' : 'ink'}
@@ -254,10 +259,36 @@ export default function Explorer() {
           )}
 
           {tab === 'hits' && (
-            <Panel title="Consensus hits"
-                   subtitle="Click a row to open the full evidence for that residue.">
+            <Panel
+              title="Consensus hits"
+              subtitle="Click a row to open the full evidence for that residue."
+              actions={
+                <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[12px] text-muted">
+                  {landscape.data && landscape.data.n_inherited > 0 && (
+                    <label className="flex items-center gap-1.5">
+                      <input type="checkbox" checked={ownOnly}
+                             onChange={(e) => setOwnOnly(e.target.checked)} />
+                      Causes its own effect
+                      <Info text={`${landscape.data.n_inherited} called hits inherit their statistics from a residue co-edited by the same guide and cannot themselves cause a phenotype. Ranking by priority alone puts them among your top hits.`} />
+                    </label>
+                  )}
+                  <label className="flex items-center gap-1.5">
+                    <input type="checkbox" checked={allTested}
+                           onChange={(e) => setAllTested(e.target.checked)} />
+                    Show every tested residue
+                    <Info text="hits.csv carries a row for every residue the library reached, called or not. Unchecked, this lists only the residues called as hits." />
+                  </label>
+                </div>
+              }
+            >
               <DataTable runId={runId} name="hits" initialSort="priority_score" initialOrder="desc"
                          pageSize={25} highlightPos={selected}
+                         pinned={['protein_pos', 'hit_tier', 'attribution', 'driver_positions',
+                                  'priority_score', 'effect_meta', 'fdr_meta', 'n_screens']}
+                         where={{
+                           ...(allTested ? {} : { is_hit: true }),
+                           ...(ownOnly ? { attribution: 'own' } : {}),
+                         }}
                          onRowClick={(row) => setSelected(Number(row.protein_pos))} />
             </Panel>
           )}
@@ -361,7 +392,8 @@ export default function Explorer() {
 
       {selected !== null && done && (
         <ResidueDrawer runId={runId} pos={selected} residue={byPos.get(selected)}
-                       onClose={() => setSelected(null)} onNavigate={navigate} />
+                       onClose={() => setSelected(null)} onNavigate={navigate}
+                       onGoto={setSelected} />
       )}
     </div>
   )

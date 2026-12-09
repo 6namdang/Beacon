@@ -47,13 +47,15 @@ const FEATURE_ROWS: [string, string][] = [
 ]
 
 export default function ResidueDrawer({
-  runId, pos, residue, onClose, onNavigate,
+  runId, pos, residue, onClose, onNavigate, onGoto,
 }: {
   runId: string
   pos: number
   residue?: Residue
   onClose: () => void
   onNavigate?: (delta: number) => void
+  /** Jump straight to another residue, e.g. the driver of an inherited hit. */
+  onGoto?: (pos: number) => void
 }) {
   const state = useAsync(() => api.residue(runId, pos), [runId, pos])
 
@@ -108,6 +110,35 @@ export default function ResidueDrawer({
 
         {state.data && (
           <>
+            {residue?.attribution === 'inherited' && (
+              <div className="border border-warn/40 bg-warn/5 rounded-lg px-3 py-2.5">
+                <p className="text-[12.5px] font-medium text-ink">
+                  These numbers are not this residue's.
+                </p>
+                <p className="text-[12px] text-muted mt-1 leading-relaxed">
+                  Every edit reaching {residue.aa ?? ''}{pos} is silent, so it cannot itself
+                  cause a phenotype. The statistics below come from the guide, which also
+                  edits{' '}
+                  {residue.driver_positions?.length ? (
+                    residue.driver_positions.map((d, i) => (
+                      <span key={d}>
+                        {i > 0 && ', '}
+                        <button onClick={() => onGoto?.(d)}
+                                className="underline underline-offset-2 text-ink hover:text-consensus">
+                          residue {d}
+                        </button>
+                      </span>
+                    ))
+                  ) : (
+                    <span className="text-ink">no residue with a coding change</span>
+                  )}
+                  {residue.driver_positions?.length
+                    ? ', which does change the protein.'
+                    : ' — so no driver was found, and the signal is unexplained.'}
+                </p>
+              </div>
+            )}
+
             {residue?.covered ? (
               <div className="grid grid-cols-3 gap-2">
                 <Mini label="effect" value={fmtNum(residue.effect_meta, 2)} />

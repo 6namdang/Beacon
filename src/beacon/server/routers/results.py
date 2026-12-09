@@ -182,7 +182,12 @@ def landscape(run_id: str, db: Session = Depends(get_db)) -> Dict[str, Any]:
     hit_cols = [c for c in ("protein_pos", "z_meta", "effect_meta", "fdr_meta",
                             "hit_tier", "tier", "is_hit", "n_screens",
                             "frac_concordant", "spatial_z", "spatial_fdr",
-                            "priority_score", "direction", "rra_fdr")
+                            "priority_score", "direction", "rra_fdr",
+                            # Whose statistic this is. A hit whose every edit is
+                            # silent inherits its numbers from a residue co-edited
+                            # by the same guide, and cannot itself cause the
+                            # phenotype; the frontend has to be able to say so.
+                            "attribution", "driver_positions")
                 if c in hits.columns]
     merged = base.merge(hits[hit_cols], on="protein_pos", how="left",
                         suffixes=("", "_hit"))
@@ -191,6 +196,17 @@ def landscape(run_id: str, db: Session = Depends(get_db)) -> Dict[str, Any]:
         merged["is_hit"] = merged["is_hit"].fillna(False).astype(bool)
     if "hit_tier" in merged.columns:
         merged["hit_tier"] = merged["hit_tier"].fillna("not_covered")
+    if "attribution" in merged.columns:
+        merged["attribution"] = merged["attribution"].where(
+            merged["attribution"].notna(), None)
+    if "driver_positions" in merged.columns:
+        # Stored as a ";"-joined string; give the client a list, and distinguish
+        # "no driver was found" from "we did not look".
+        merged["driver_positions"] = [
+            [int(x) for x in str(v).split(";") if x.strip().isdigit()]
+            if isinstance(v, str) and v.strip() else []
+            for v in merged["driver_positions"]
+        ]
 
     payload: Dict[str, Any] = {
         "residues": _jsonable_records(merged),
@@ -198,6 +214,11 @@ def landscape(run_id: str, db: Session = Depends(get_db)) -> Dict[str, Any]:
         "gene": (run.summary_json or {}).get("gene", ""),
         "transcript_id": (run.summary_json or {}).get("transcript_id", ""),
         "n_covered": int(merged["covered"].sum()) if "covered" in merged else 0,
+        "n_inherited": (
+            int(((merged.get("attribution") == "inherited")
+                 & merged.get("is_hit", False)).sum())
+            if "attribution" in merged.columns else 0
+        ),
     }
 
     # contiguous domain blocks, skipping blanks and NaN

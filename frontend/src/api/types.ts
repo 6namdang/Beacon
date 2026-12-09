@@ -82,6 +82,13 @@ export interface RunSummary {
 }
 
 /** One residue in the protein-wide landscape payload. */
+/**
+ * Whose statistic a hit's numbers are. A residue whose every edit is silent still
+ * carries the guide's effect, z and FDR, but it cannot itself cause the phenotype:
+ * the driver is a residue co-edited by the same guide.
+ */
+export type Attribution = 'own' | 'inherited'
+
 export interface Residue {
   protein_pos: number
   aa: string | null
@@ -103,6 +110,8 @@ export interface Residue {
   priority_score: number | null
   direction: string | null
   covered: boolean
+  attribution?: Attribution | null
+  driver_positions?: number[]
 }
 
 export interface DomainBlock { name: string; start: number; end: number }
@@ -125,6 +134,8 @@ export interface Landscape {
   gene: string
   transcript_id: string
   n_covered: number
+  /** Called hits whose numbers belong to a co-edited residue, not to themselves. */
+  n_inherited: number
 }
 
 export interface TablePage {

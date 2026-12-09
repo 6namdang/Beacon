@@ -72,6 +72,15 @@ export default function LandscapePlot({
     return m
   }, [residues])
 
+  const selectedDrivers = useMemo(() => {
+    if (selected === null) return []
+    const r = byPos.get(selected)
+    if (!r || r.attribution !== 'inherited') return []
+    return (r.driver_positions ?? [])
+      .filter((d) => d >= domain[0] && d <= domain[1])
+      .map((d) => ({ from: selected, to: d }))
+  }, [selected, byPos, domain])
+
   const onMove = (e: React.MouseEvent) => {
     const p = posFromClientX(e.clientX)
     setHover(p ? byPos.get(p) ?? null : null)
@@ -117,6 +126,11 @@ export default function LandscapePlot({
                 {TIER_LABELS[t]}
               </span>
             ))}
+          <span className="inline-flex items-center gap-1.5"
+                title="Every edit at this residue is silent: the effect belongs to a residue co-edited by the same guide.">
+            <i className="w-2.5 h-2.5 rounded-full border border-muted bg-panel" />
+            inherited
+          </span>
         </div>
         <div className="flex items-center gap-2">
           {onMetricChange && (
@@ -177,15 +191,19 @@ export default function LandscapePlot({
           }
           const tier = r.hit_tier ?? 'not_hit'
           const isHit = Boolean(r.is_hit)
+          const inherited = isHit && r.attribution === 'inherited'
           const col = isHit ? tierColor(tier) : '#cfcbc7'
           const isSel = selected === r.protein_pos
           return (
             <g key={r.protein_pos} className="pointer-events-none">
               <line x1={cx} x2={cx} y1={y0} y2={y(v)} stroke={col}
-                    strokeWidth={isSel ? 2.2 : isHit ? 1.5 : 1} opacity={isHit ? 0.95 : 0.6} />
+                    strokeWidth={isSel ? 2.2 : isHit ? 1.5 : 1}
+                    strokeDasharray={inherited ? '2 2' : undefined}
+                    opacity={isHit ? 0.95 : 0.6} />
               <circle cx={cx} cy={y(v)} r={isSel ? 4.6 : isHit ? 3.2 : 1.8}
-                      fill={isHit ? col : 'white'} stroke={col}
-                      strokeWidth={isHit ? 0 : 1} opacity={isHit ? 1 : 0.75} />
+                      fill={isHit && !inherited ? col : 'white'} stroke={col}
+                      strokeWidth={isHit && !inherited ? 0 : 1}
+                      opacity={isHit ? 1 : 0.75} />
               {isSel && <circle cx={cx} cy={y(v)} r={8} fill="none" stroke={col} strokeOpacity={0.35} />}
             </g>
           )
@@ -209,6 +227,18 @@ export default function LandscapePlot({
               onSelect(selected === r.protein_pos ? null : r.protein_pos)
             }}
           />
+        ))}
+
+        {/* Where the selected residue's statistic actually comes from. Shown on
+            selection only — drawing every link at once would be unreadable. */}
+        {selectedDrivers.map((d) => (
+          <g key={`drv-${d.from}-${d.to}`}>
+            <line x1={x(d.from)} x2={x(d.to)} y1={M.top + 6} y2={M.top + 6}
+                  stroke="var(--color-ink)" strokeOpacity={0.5} strokeDasharray="3 2" />
+            <circle cx={x(d.to)} cy={M.top + 6} r={3} fill="var(--color-ink)" fillOpacity={0.6} />
+            <text x={x(d.to)} y={M.top + 1} textAnchor="middle" fontSize="9"
+                  fill="var(--color-ink)" fillOpacity={0.75}>{d.to}</text>
+          </g>
         ))}
 
         {hover && (
@@ -275,11 +305,23 @@ export default function LandscapePlot({
               <Row k="FDR" v={fmtP(hover.fdr_meta)} />
               <Row k="screens" v={hover.n_screens ?? '—'} />
               <Row k="tier" v={TIER_LABELS[hover.hit_tier ?? ''] ?? hover.hit_tier ?? '—'} />
+              {hover.attribution === 'inherited' && (
+                <Row k="attributed to"
+                     v={hover.driver_positions?.length
+                       ? hover.driver_positions.join(', ')
+                       : 'no driver found'} />
+              )}
               {hover.rsa !== null && <Row k="RSA" v={fmtNum(hover.rsa, 2)} />}
             </dl>
           ) : (
             <p className="mt-1 text-muted leading-snug">
               No guide in the library edits this residue.
+            </p>
+          )}
+          {hover.attribution === 'inherited' && (
+            <p className="mt-1 text-[11px] text-muted leading-snug">
+              Every edit here is silent — this effect is not caused by {hover.aa ?? ''}
+              {hover.protein_pos}.
             </p>
           )}
           <p className="mt-1.5 text-[11px] text-faint">Click to inspect · drag to zoom</p>

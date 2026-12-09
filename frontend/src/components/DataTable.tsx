@@ -24,7 +24,7 @@ function renderCell(col: string, v: unknown) {
 
 export default function DataTable({
   runId, name, initialSort, initialOrder = 'desc', where, pageSize = 25,
-  onRowClick, highlightPos, columns: columnFilter,
+  onRowClick, highlightPos, columns: columnFilter, pinned,
 }: {
   runId: string
   name: string
@@ -35,6 +35,8 @@ export default function DataTable({
   onRowClick?: (row: Record<string, unknown>) => void
   highlightPos?: number | null
   columns?: string[]
+  /** Columns to show first. A wide stage table buries the decisive ones otherwise. */
+  pinned?: string[]
 }) {
   const [offset, setOffset] = useState(0)
   const [sort, setSort] = useState(initialSort)
@@ -52,7 +54,12 @@ export default function DataTable({
     [runId, name, offset, pageSize, sort, order, query, JSON.stringify(where), columnFilter?.join(',')],
   )
 
-  const cols = useMemo(() => state.data?.columns ?? [], [state.data])
+  const cols = useMemo(() => {
+    const all = state.data?.columns ?? []
+    if (!pinned?.length) return all
+    const first = pinned.filter((c) => all.includes(c))
+    return [...first, ...all.filter((c) => !first.includes(c))]
+  }, [state.data, pinned?.join(',')])
   const total = state.data?.total ?? 0
   const pages = Math.max(1, Math.ceil(total / pageSize))
   const page = Math.floor(offset / pageSize) + 1
