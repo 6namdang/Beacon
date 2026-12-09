@@ -123,31 +123,32 @@ export default function ProjectDetail() {
           title="Input files"
           subtitle="Set each file's role so a run knows what it is."
           actions={
-            <div className="flex items-center gap-2">
-              <Select value={uploadRole} onChange={(e) => setUploadRole(e.target.value as FileRole)}
-                      className="w-auto text-[12px]">
-                {ROLES.map((r) => <option key={r.role} value={r.role}>{r.label}</option>)}
-                <option value="screen">Screen readout</option>
-                <option value="other">Other</option>
-              </Select>
+            <>
               <Button size="sm" variant="primary" onClick={() => fileInput.current?.click()}
                       disabled={busy === 'upload'}>
                 {busy === 'upload' ? <Spinner size={13} /> : 'Upload'}
               </Button>
               <input ref={fileInput} type="file" multiple hidden
                      onChange={(e) => upload(e.target.files)} />
-            </div>
+            </>
           }
         >
           <div
             onDragOver={(e) => e.preventDefault()}
             onDrop={(e) => { e.preventDefault(); upload(e.dataTransfer.files) }}
             className="border border-dashed border-line rounded-lg px-4 py-3 text-[12.5px]
-                       text-muted text-center mb-3"
+                       text-muted mb-3 flex flex-wrap items-center justify-center gap-2"
           >
-            Drop files here — they upload as <strong className="text-ink">{
-              ROLES.find((r) => r.role === uploadRole)?.label ?? uploadRole
-            }</strong>
+            <span>Drop files here, or upload them, as</span>
+            <span className="w-40">
+              <Select value={uploadRole} aria-label="Role for uploaded files"
+                      onChange={(e) => setUploadRole(e.target.value as FileRole)}
+                      className="text-[12px] py-1">
+                {ROLES.map((r) => <option key={r.role} value={r.role}>{r.label}</option>)}
+                <option value="screen">Screen readout</option>
+                <option value="other">Other</option>
+              </Select>
+            </span>
           </div>
 
           {p.files.length === 0 ? (
@@ -157,10 +158,14 @@ export default function ProjectDetail() {
           ) : (
             <ul className="divide-y divide-hair border border-line rounded-lg overflow-hidden">
               {p.files.map((f) => (
-                <li key={f.id} className="flex items-center gap-3 px-3 py-2">
+                <li key={f.id}
+                    className="grid grid-cols-[minmax(0,1fr)_8.5rem_auto] items-center
+                               gap-3 px-3 py-2">
                   <div className="min-w-0 flex-1">
-                    <p className="text-[13px] font-medium truncate">{f.filename}</p>
-                    <p className="text-[11px] text-muted">
+                    <p className="text-[13px] font-medium truncate" title={f.filename}>
+                      {f.filename}
+                    </p>
+                    <p className="text-[11px] text-muted truncate">
                       {fmtBytes(f.size_bytes)}
                       {f.n_rows ? ` · ${f.n_rows.toLocaleString()} rows` : ''}
                       {f.columns.length ? ` · ${f.columns.slice(0, 4).join(', ')}${f.columns.length > 4 ? '…' : ''}` : ''}
@@ -172,13 +177,13 @@ export default function ProjectDetail() {
                       await api.setFileRole(projectId, f.id, e.target.value)
                       project.reload()
                     }}
-                    className="w-auto text-[11.5px] py-1"
+                    className="text-[11.5px] py-1"
                   >
                     {ROLES.map((r) => <option key={r.role} value={r.role}>{r.label}</option>)}
                     <option value="screen">Screen readout</option>
                     <option value="other">Other</option>
                   </Select>
-                  <Button size="sm" variant="ghost"
+                  <Button size="sm" variant="ghost" className="shrink-0"
                           onClick={async () => { await api.deleteFile(projectId, f.id); project.reload() }}
                           aria-label={`Delete ${f.filename}`}>✕</Button>
                 </li>
