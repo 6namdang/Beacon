@@ -47,6 +47,72 @@ On your own data:
 beacon run --fasta genome.fa --gtf gencode.gtf --gene BRAF --library guides.csv --screens screens.csv --structure AF-P15056-F1.pdb --known-variants clinvar_braf.csv -o ./out
 ```
 
+## The web platform
+
+The CLI writes a report; the platform keeps the analysis live. `beacon-serve` runs a
+single process that serves both a REST API and a web UI, so nothing needs to be
+rebuilt or re-exported to look at a result again.
+
+```bash
+uv pip install -e '.[server]'
+beacon-serve
+```
+
+Then open <http://127.0.0.1:8000>. There is no build step: the UI ships prebuilt
+inside the package.
+
+A **project** holds the inputs for one target — guide library, screen manifest, genome
+FASTA, GTF, and optionally a structure, domain track, functional sites and known
+variants. A **run** is one analysis over those inputs, with its own configuration,
+log and results. Projects keep their runs, so you can change the FDR or add a
+structure and compare against what you had before.
+
+The UI is organised around the questions rather than around the output files:
+
+- an **editing landscape** — one needle per residue over a domain track, with zoom,
+  and a greyed baseline for residues no guide reaches, so coverage gaps never read
+  as negative results;
+- a **per-screen heatmap** showing whether a consensus call rests on every screen or
+  is carried by one;
+- a **3D structure** coloured by effect, hit tier, burial or pLDDT, clickable;
+- a **residue drawer** — click any residue for its combined statistics, per-screen
+  evidence, structural features, the guides that reach it, and the written
+  interpretation with its caveats;
+- **sortable, filterable tables** for every stage, each exportable as CSV.
+
+Click a residue anywhere — plot, heatmap, structure or table — and the whole view
+follows. The URL carries the tab and the selected residue, so a specific residue in a
+specific run is a link you can send to a collaborator.
+
+### API
+
+Every screen is backed by a documented REST endpoint; interactive docs are at
+`/api/docs`. Runs execute in a worker thread and stream progress over
+server-sent events (`GET /api/runs/{id}/events`), so the pipeline can be driven from a
+notebook or a workflow engine just as easily as from the browser:
+
+```bash
+curl -X POST localhost:8000/api/projects -H 'content-type: application/json' \
+     -d '{"name":"BRAF tiling","gene":"BRAF"}'
+curl -X POST localhost:8000/api/demo          # simulated dataset, end to end
+```
+
+Uploads are referenced by project file id rather than by host path, are checked
+against an extension allow-list and a size cap, and are resolved inside the project
+directory, so an API client cannot reach the rest of the filesystem. Outbound network
+fetches (UniProt, AlphaFold) stay off unless started with `--allow-network`.
+
+### Developing the UI
+
+The UI is a React + TypeScript single-page app under `frontend/`, built with Vite and
+Tailwind. It is only needed to change the interface:
+
+```bash
+cd frontend && npm install
+npm run dev     # Vite dev server on :5173, proxying /api to :8000
+npm run build   # writes into src/beacon/server/static/, which is committed
+```
+
 ## What a run produces
 
 `run.json` plus a CSV per stage (`edits`, `guides`, `guide_residue`, `residue_features`,

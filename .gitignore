@@ -28,3 +28,15 @@ data/external/
 
 # OS
 .DS_Store
+
+# frontend
+frontend/node_modules/
+frontend/.vite/
+*.tsbuildinfo
+
+# The built web UI is committed so `pip install` + `beacon-serve` works without
+# Node installed; it is overwritten wholesale by `npm run build`.
+!src/beacon/server/static/index.html
+
+# The Vite entry point, which the broad *.html rule above would otherwise hide.
+!frontend/index.html
