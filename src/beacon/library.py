@@ -110,6 +110,30 @@ def load_library(
 # --------------------------------------------------------------------------------------
 
 
+def _opt_int(value) -> Optional[int]:
+    """Coerce a coordinate cell to ``int``, treating blanks/NA/NaN as missing.
+
+    Library tables are read as strings so guide IDs are never mangled, which means an
+    absent coordinate (e.g. a non-targeting control) arrives as ``""`` rather than NaN.
+    """
+    if value is None:
+        return None
+    if isinstance(value, float) and np.isnan(value):
+        return None
+    if isinstance(value, str):
+        v = value.strip()
+        if v == "" or v.upper() in ("NA", "N/A", "NAN", "NONE", "NULL", "."):
+            return None
+        try:
+            return int(float(v))
+        except ValueError:
+            return None
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return None
+
+
 def proto_pos_to_genomic(start: int, end: int, strand: str, proto_pos: int) -> int:
     """Protospacer position (1-based, 5'->3' on the guide strand) -> genomic position."""
     return int(start + proto_pos - 1) if strand == "+" else int(end - proto_pos + 1)
@@ -270,8 +294,8 @@ def map_library(
         start = row.get("start")
         end = row.get("end")
 
-        start = None if start is None or (isinstance(start, float) and np.isnan(start)) else int(start)
-        end = None if end is None or (isinstance(end, float) and np.isnan(end)) else int(end)
+        start = _opt_int(start)
+        end = _opt_int(end)
         if start is not None and end is None:
             end = start + (len(seq) if seq else protospacer_len) - 1
 
