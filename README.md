@@ -45,10 +45,36 @@ hydrophobic core, a variant catalogue and a ground-truth table — then runs the
 pipeline on it and writes an interactive HTML report. It takes a few seconds and needs
 no input of your own.
 
-On your own data:
+On your own data, put the files in a folder and point at it:
 
 ```bash
-beacon run --fasta genome.fa --gtf gencode.gtf --gene BRAF --library guides.csv --screens screens.csv --structure AF-P15056-F1.pdb --known-variants clinvar_braf.csv -o ./out
+beacon run ./braf-screen -g BRAF
+```
+
+BEACON works out what each file is. A `.fa` is the genome, a `.gtf` the annotation,
+a `.pdb` or `.cif` the structure; the tables are told apart by their columns, so a
+file with `guide_id` is the library, one with `screen_id` and `path` the manifest,
+one with `protein_change` and `significance` the variant catalogue. It prints what it
+found before it runs. Index files, reports and notes in the folder are ignored, and
+the per-screen readouts the manifest points at are not mistaken for a second library.
+
+If the annotation covers one gene, `-g` is optional too:
+
+```bash
+beacon run ./braf-screen
+```
+
+Loose files work the same way, in any order:
+
+```bash
+beacon run genome.fa gencode.gtf guides.csv screens.csv AF-P15056-F1.pdb clinvar.csv -g BRAF
+```
+
+Nothing is hidden: every role still has a flag, and a flag always beats detection.
+Use one when a folder holds two candidates for the same role, or to be explicit:
+
+```bash
+beacon run ./braf-screen -g BRAF --structure 1uwh.pdb -o ./out
 ```
 
 ## The web platform

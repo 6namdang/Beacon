@@ -45,7 +45,7 @@ def _add_input_args(p: argparse.ArgumentParser, require: Sequence[str] = ()) -> 
     p.add_argument("--library", required="library" in req, help="guide library table")
     p.add_argument("--screens", required="screens" in req,
                    help="screen manifest (CSV/TSV): screen_id, path, editor, ...")
-    p.add_argument("--gene", help="gene symbol to analyse")
+    p.add_argument("-g", "--gene", help="gene symbol to analyse")
     p.add_argument("--transcript-id", help="transcript id (overrides --gene)")
     p.add_argument("--editor", action="append", dest="editors", metavar="NAME",
                    help="editor name or spec 'name:A>G:4-8:NGG'; repeatable")
@@ -218,10 +218,76 @@ def _require(path: Optional[str], what: str) -> str:
 # --------------------------------------------------------------------------------------
 
 
+def _apply_detected_inputs(cfg, inputs: Sequence[str], quiet: bool = False) -> None:
+    """Fill unset config fields from positional paths, by what each file is.
+
+    An explicit flag or config value always wins; detection only fills the gaps. What
+    was detected is printed, because a run that silently picks its own inputs is worse
+    than one that asks for them.
+    """
+    if not inputs:
+        return
+    from .detect import ROLES, detect_inputs
+
+    missing = [p for p in inputs if not os.path.exists(p)]
+    if missing:
+        raise SystemExit(f"[beacon] error: no such file or folder: {', '.join(missing)}")
+
+    found = detect_inputs(inputs)
+    applied, skipped = [], []
+    for role in ROLES:
+        path = found.roles.get(role)
+        if path is None:
+            continue
+        if not hasattr(cfg, role):
+            continue          # recognised, but not something `run` consumes
+        if getattr(cfg, role, None):
+            skipped.append(role)
+        else:
+            setattr(cfg, role, path)
+            applied.append((role, path))
+
+    if not quiet and applied:
+        root = os.path.commonpath([os.path.abspath(p) for _, p in applied]) \
+            if len(applied) > 1 else os.path.dirname(os.path.abspath(applied[0][1]))
+        print(f"[beacon] {len(applied)} inputs detected in {root}", file=sys.stderr)
+        width = max(len(r) for r, _ in applied)
+        for role, path in applied:
+            rel = os.path.relpath(os.path.abspath(path), root)
+            print(f"[beacon]   {role:>{width}}  {rel}", file=sys.stderr)
+    if not quiet and skipped:
+        print(f"[beacon] kept the flags you gave for: {', '.join(skipped)}", file=sys.stderr)
+    for role, extra in found.conflicts.items():
+        print(f"[beacon] warning: more than one {role} given; using "
+              f"{found.roles[role]} and ignoring {', '.join(extra)}", file=sys.stderr)
+    if found.unknown:
+        print("[beacon] warning: could not tell what these are, so they were skipped: "
+              + ", ".join(found.unknown), file=sys.stderr)
+
+
+def _infer_gene(cfg, quiet: bool = False) -> None:
+    """If the annotation describes exactly one gene, analyse that one."""
+    if getattr(cfg, "gene", None) or getattr(cfg, "transcript_id", None):
+        return
+    gtf = getattr(cfg, "gtf", None)
+    if not gtf or not os.path.exists(gtf):
+        return
+    from .detect import genes_in_gtf
+
+    genes = genes_in_gtf(gtf, limit=2)
+    if len(genes) == 1:
+        cfg.gene = genes[0]
+        if not quiet:
+            print(f"[beacon] the annotation holds one gene, {genes[0]}; analysing it",
+                  file=sys.stderr)
+
+
 def cmd_run(args: argparse.Namespace) -> int:
     from .pipeline import run_pipeline
 
     cfg = _config_from_args(args)
+    _apply_detected_inputs(cfg, getattr(args, "inputs", None) or [], quiet=args.quiet)
+    _infer_gene(cfg, quiet=args.quiet)
     for name, label in (("fasta", "--fasta"), ("gtf", "--gtf"),
                         ("library", "--library"), ("screens", "--screens")):
         _require(getattr(cfg, name, None), label)
@@ -587,6 +653,10 @@ def build_parser() -> argparse.ArgumentParser:
 
     # run
     r = sub.add_parser("run", help="the full pipeline")
+    r.add_argument("inputs", nargs="*", metavar="PATH",
+                   help="input files, or a folder holding them; each is recognised by "
+                        "its type, so --fasta/--gtf/--library/... are only needed to "
+                        "override what was detected")
     r.add_argument("--config", help="YAML/JSON config file; flags override its values")
     _add_input_args(r)
     _add_analysis_args(r)
