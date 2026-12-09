@@ -49,14 +49,20 @@ def main(argv=None) -> int:
 
     from .config import get_settings
 
+    # Settings are cached per process; drop anything read before the flags above
+    # were applied so a --workspace passed here is the one that takes effect.
+    get_settings.cache_clear()
     settings = get_settings()
-    print(f"BEACON workspace : {settings.workspace}")
-    print(f"API docs         : http://{args.host}:{args.port}/api/docs")
+    # Flushed, so the banner — above all the workspace the data will be written to —
+    # is on screen before uvicorn's own logging starts.
+    print(f"BEACON workspace : {settings.workspace}", flush=True)
+    print(f"API docs         : http://{args.host}:{args.port}/api/docs", flush=True)
     static = Path(settings.static_dir)
     if (static / "index.html").exists():
-        print(f"Frontend         : http://{args.host}:{args.port}/")
+        print(f"Frontend         : http://{args.host}:{args.port}/", flush=True)
     else:
-        print("Frontend         : not built (cd frontend && npm install && npm run build)")
+        print("Frontend         : not built "
+              "(cd frontend && npm install && npm run build)", flush=True)
     uvicorn.run("beacon.server.app:app", host=args.host, port=args.port,
                 reload=args.reload, log_level="info")
     return 0
