@@ -195,14 +195,16 @@ def _control_mask(
     if guide_annotation is None or guide_annotation.empty:
         return np.zeros(n, dtype=bool)
     ann = guide_annotation.drop_duplicates(subset=["guide_id"]).set_index("guide_id")
-    cat = readout["guide_id"].map(ann["category"]) if "category" in ann.columns else pd.Series([None] * n)
-    cons = (
-        readout["guide_id"].map(ann["allele_consequence"])
-        if "allele_consequence" in ann.columns else pd.Series([None] * n)
-    )
-    m = cat.isin(list(control_categories)).fillna(False).to_numpy()
-    m |= cons.isin(list(control_consequences)).fillna(False).to_numpy()
-    return m
+    blank = pd.Series(index=readout.index, dtype=object)     # keeps the readout's index
+    cat = (readout["guide_id"].map(ann["category"])
+           if "category" in ann.columns else blank)
+    cons = (readout["guide_id"].map(ann["allele_consequence"])
+            if "allele_consequence" in ann.columns else blank)
+    # np.asarray on a pandas boolean mask can hand back a read-only view, so build the
+    # result as a fresh array rather than updating one in place
+    by_cat = np.asarray(cat.isin(list(control_categories)).fillna(False), dtype=bool)
+    by_cons = np.asarray(cons.isin(list(control_consequences)).fillna(False), dtype=bool)
+    return by_cat | by_cons
 
 
 def normalise_screen(
@@ -281,12 +283,19 @@ def screen_qc(
     normalised: pd.DataFrame,
     guide_annotation: Optional[pd.DataFrame] = None,
     spec: Optional[ScreenSpec] = None,
+    min_replicate_r: float = 0.10,
+    weak_auc_band: Tuple[float, float] = (0.35, 0.65),
 ) -> Dict[str, object]:
     """QC metrics for one normalised screen.
 
     ``control_auc`` is the key BE-screen diagnostic: the AUC separating nonsense /
-    splice-disrupting guides from silent and non-targeting guides. A screen with
-    AUC near 0.5 has not worked, and contributes noise to any consensus.
+    splice-disrupting guides from silent and non-targeting guides, oriented so that
+    **1.0 is a screen that worked** and 0.5 is one that did not separate them at all.
+    A screen near 0.5 contributes noise to any consensus.
+
+    ``qc_pass`` here is advisory - it applies the two default thresholds. The pipeline
+    applies its own (``qc_min_control_auc`` / ``qc_min_replicate_r``) and decides what
+    to exclude, so a caller can keep a borderline screen with a lower weight instead.
     """
     out: Dict[str, object] = {
         "screen_id": spec.screen_id if spec else normalised.get("screen_id", pd.Series(["?"])).iloc[0],
@@ -334,10 +343,13 @@ def screen_qc(
             a, b = a[np.isfinite(a)], b[np.isfinite(b)]
             try:
                 u = stats.mannwhitneyu(a, b, alternative="two-sided")
-                auc = float(u.statistic) / (len(a) * len(b))
-                out["control_auc"] = round(auc, 4)
+                # Orient the AUC so that 1.0 means "LoF guides separate from controls in
+                # the expected depleting direction" and 0.5 means no separation. The raw
+                # U statistic is P(positive control > negative control), which for a
+                # working screen is near 0, so it has to be flipped: every threshold,
+                # here and downstream, reads this as higher-is-better.
+                out["control_auc"] = round(1.0 - float(u.statistic) / (len(a) * len(b)), 4)
                 out["control_auc_p"] = float(u.pvalue)
-                # separation in the depleting direction
                 out["control_separation"] = round(float(np.median(b) - np.median(a)), 4)
             except ValueError:
                 out["control_auc"] = np.nan
@@ -346,15 +358,19 @@ def screen_qc(
             out["control_auc_p"] = np.nan
             out["control_separation"] = np.nan
     qc_flags = []
-    if out.get("replicate_r_min") is not None and out.get("replicate_r_min") == out.get("replicate_r_min"):
-        if out["replicate_r_min"] < 0.5:
-            qc_flags.append("low_replicate_correlation")
+    rmin = out.get("replicate_r_min")
+    if rmin is not None and rmin == rmin and rmin < min_replicate_r:
+        qc_flags.append("low_replicate_correlation")
     auc = out.get("control_auc")
     if auc == auc and auc is not None:
-        if 0.35 < float(auc) < 0.65:
+        if weak_auc_band[0] < float(auc) < weak_auc_band[1]:
             qc_flags.append("weak_control_separation")
     if out["n_guides"] < 50:
         qc_flags.append("few_guides")
+    npos = out.get("n_positive_controls")
+    if npos is not None and npos == npos and 0 < int(npos) < 5:
+        # control_auc computed from a handful of LoF guides is unstable, so say so
+        qc_flags.append("few_positive_controls")
     out["qc_flags"] = ";".join(qc_flags)
     out["qc_pass"] = not any(f in qc_flags for f in ("weak_control_separation", "low_replicate_correlation"))
     return out

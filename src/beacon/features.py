@@ -251,8 +251,14 @@ def destabilization_score(
     dissimilarity
         Generic BLOSUM62 dissimilarity, as a floor.
     """
-    aa_ref = (aa_ref or "X").upper()
-    aa_alt = (aa_alt or "X").upper()
+    # A non-coding edit carries a missing amino acid, which arrives from pandas as NaN
+    # rather than None - and NaN is truthy, so `or "X"` alone would let it through.
+    def _aa(v) -> str:
+        if v is None or not isinstance(v, str):
+            return "X"
+        return v.upper() or "X"
+
+    aa_ref, aa_alt = _aa(aa_ref), _aa(aa_alt)
     comp: Dict[str, float] = {k: 0.0 for k in DESTAB_WEIGHTS}
 
     if aa_alt == "*":

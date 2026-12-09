@@ -45,6 +45,12 @@ _COLUMN_SYNONYMS: Dict[str, Tuple[str, ...]] = {
 }
 
 
+_CONTROL_CATEGORIES = frozenset({
+    "non_targeting", "non-targeting", "nontargeting", "control", "safe_harbor",
+    "safe-harbour", "safe_harbour", "silent_control", "negative_control",
+})
+
+
 def _normalise_columns(df: pd.DataFrame) -> pd.DataFrame:
     lower = {c.lower().strip(): c for c in df.columns}
     rename: Dict[str, str] = {}
@@ -284,6 +290,7 @@ def map_library(
     # ---- resolve coordinates for every guide ---------------------------------
     resolved: List[Dict[str, object]] = []
     n_located = 0
+    n_declared_controls = 0
     n_unplaced = 0
     for row in lib.to_dict("records"):
         gid = str(row["guide_id"])
@@ -308,16 +315,25 @@ def map_library(
                 placed = True
                 n_located += 1
         if not placed:
-            n_unplaced += 1
+            # A guide the library itself declares as a control is *meant* to have no
+            # genomic target, so it is not an unplaced-guide problem to report.
+            if str(row.get("category", "")).strip().lower() in _CONTROL_CATEGORIES:
+                n_declared_controls += 1
+            else:
+                n_unplaced += 1
         resolved.append(
             {**row, "guide_id": gid, "chrom": contig, "start": start, "end": end,
              "strand": strand, "sequence": seq, "_placed": placed}
         )
     if n_located:
         msgs.append(f"located {n_located} guides by protospacer sequence alignment")
+    if n_declared_controls:
+        msgs.append(f"{n_declared_controls} control guides carry no genomic target, as expected")
     if n_unplaced:
         msgs.append(
-            f"{n_unplaced} guides could not be placed on {tx.contig} and are treated as non-targeting"
+            f"{n_unplaced} targeting guides could not be placed on {tx.contig} and are "
+            "treated as non-targeting; check the library's coordinates or protospacer "
+            "sequences against this genome build"
         )
 
     # ---- enumerate edits ------------------------------------------------------
